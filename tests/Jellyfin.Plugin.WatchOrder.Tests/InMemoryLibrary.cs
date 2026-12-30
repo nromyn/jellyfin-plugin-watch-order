@@ -74,10 +74,14 @@ internal sealed class InMemoryLibrary : ILibraryLookup
         {
             SeriesLookups++;
         }
-        else
+        else if (kind == BaseItemKind.Movie)
         {
             FilmLookups++;
             LastFilmPairs = providerIds.Select(p => $"{p.Key}={p.Value}").ToArray();
+        }
+        else if (kind == BaseItemKind.Episode)
+        {
+            EpisodeIdLookups++;
         }
 
         // Any one (provider, value) pair matching is enough, as in Jellyfin's HasAnyProviderIds.
@@ -97,6 +101,8 @@ internal sealed class InMemoryLibrary : ILibraryLookup
     }
 
     public int EpisodeLookups { get; private set; }
+
+    public int EpisodeIdLookups { get; private set; }
 
     public IReadOnlyList<BaseItem> FindEpisodes(BaseItem series)
     {
@@ -137,6 +143,7 @@ internal sealed class InMemoryLibrary : ILibraryLookup
     {
         BaseItemKind.Movie => _items.OfType<Movie>(),
         BaseItemKind.Series => _items.OfType<Series>(),
+        BaseItemKind.Episode => _items.OfType<Episode>(),
         _ => Enumerable.Empty<BaseItem>()
     };
 }

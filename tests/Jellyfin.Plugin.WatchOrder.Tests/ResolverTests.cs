@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.WatchOrder.Models;
 using Jellyfin.Plugin.WatchOrder.Parsing;
 using Jellyfin.Plugin.WatchOrder.Services;
+using MediaBrowser.Model.Entities;
 using Xunit;
 
 namespace Jellyfin.Plugin.WatchOrder.Tests;
@@ -148,6 +149,39 @@ public sealed class ResolverTests
         Assert.Equal(eps[2].Id, step.ItemId);
         Assert.Equal("Andor S01E03", step.Label);
         Assert.Equal("Andor: Andor 1x3", step.DisplayName);
+    }
+
+    [Fact]
+    public void Episode_EpisodeProviderIdBeatsSeriesIdsAndDifferentEpisodeNumbering()
+    {
+        var wrongSeries = _library.Show("Wrong Series", 2020, ("Tvdb", "series-wrong"));
+        var wrongEpisode = Assert.Single(_library.Episodes(wrongSeries, 1, new[] { 1 }));
+        var actualSeries = _library.Show("Actual Series", 2020, ("Tvdb", "series-actual"));
+        var actualEpisode = Assert.Single(_library.Episodes(actualSeries, 1, new[] { 17 }));
+        actualEpisode.SetProviderId("Tvdb", "episode-id");
+
+        var step = Assert.Single(Resolve("""
+            { "type": "episode", "series": "Wrong Series", "providerIds": { "Tvdb": "series-wrong" },
+              "season": 1, "episode": 1, "episodeProviderIds": { "Tvdb": "episode-id" } }
+            """, allowTitle: false).Steps);
+
+        Assert.Equal(actualEpisode.Id, step.ItemId);
+        Assert.NotEqual(wrongEpisode.Id, step.ItemId);
+        Assert.Equal(MatchStatus.Matched, step.Status);
+    }
+
+    [Fact]
+    public void Episode_EpisodeProviderIdCanResolveWithoutTheSeriesInTheLibrary()
+    {
+        var show = _library.Show("The Actual Show", 2024);
+        var episode = Assert.Single(_library.Episodes(show, 1, new[] { 1 }));
+        episode.SetProviderId("Imdb", "tt1234567");
+
+        var step = Assert.Single(Resolve("""
+            { "type": "episode", "season": 1, "episode": 1, "episodeProviderIds": { "Imdb": "tt1234567" } }
+            """, allowTitle: false).Steps);
+
+        Assert.Equal(episode.Id, step.ItemId);
     }
 
     [Fact]

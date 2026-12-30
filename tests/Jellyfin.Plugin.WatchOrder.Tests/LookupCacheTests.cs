@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.WatchOrder.Models;
 using Jellyfin.Plugin.WatchOrder.Parsing;
 using Jellyfin.Plugin.WatchOrder.Services;
+using MediaBrowser.Model.Entities;
 using Xunit;
 
 namespace Jellyfin.Plugin.WatchOrder.Tests;
@@ -110,6 +111,21 @@ public sealed class LookupCacheTests
 
         Assert.Equal(1, _library.FilmLookups);
         Assert.Equal(new[] { 0, 0, 0 }, results.Select(r => r.MissingCount));
+    }
+
+    [Fact]
+    public void EpisodeProviderIds_ArePrefetchedAndRemembered()
+    {
+        var show = _library.Show("Show", 2024);
+        var episode = Assert.Single(_library.Episodes(show, 1, new[] { 1 }));
+        episode.SetProviderId("Tvdb", "episode-1");
+        var cached = new CachedLibraryLookup(_library, null);
+        var resolver = new WatchOrderResolver(cached);
+        var order = Order("""{ "type": "episode", "season": 1, "episode": 1, "episodeProviderIds": { "Tvdb": "episode-1" } }""");
+
+        resolver.Prefetch(new[] { order });
+        Assert.Equal(episode.Id, Assert.Single(resolver.Resolve(order, allowTitle: false).Steps).ItemId);
+        Assert.Equal(1, _library.EpisodeIdLookups);
     }
 
     [Fact]

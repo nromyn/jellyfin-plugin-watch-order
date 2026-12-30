@@ -821,7 +821,18 @@
                                             <input is="emby-input" type="text" id="woManualTvdb" label="TVDb ID (optional)" />
                                         </div>
                                     </div>
-                                    <p class="wo-hint">For episodes, the IDs and year are the <em>series'</em>, not the episode's.</p>
+                                    <div class="wo-row" data-for="episode" hidden>
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeTmdb" label="Episode TMDb ID (optional)" />
+                                        </div>
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeImdb" label="Episode IMDb ID (optional)" placeholder="tt..." />
+                                        </div>
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeTvdb" label="Episode TVDb ID (optional)" />
+                                        </div>
+                                    </div>
+                                    <p class="wo-hint">For episodes, the first IDs and year identify the series. Episode IDs identify that specific episode and take precedence over season and episode numbers.</p>
                                     <div id="woManualErrors" class="wo-errors" role="alert"></div>
                                     <button is="emby-button" type="submit" class="raised button-submit"><span>Add entry</span></button>
                                 </form>

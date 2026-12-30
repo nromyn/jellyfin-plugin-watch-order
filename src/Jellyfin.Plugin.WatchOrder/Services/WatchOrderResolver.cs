@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.WatchOrder.Services;
 
 /// <summary>
 /// Matches the steps of an order to items in the Jellyfin library.
-/// Matching order: provider ids first, then (if enabled) title + year.
+/// Matching order: episode provider ids first for single episodes; otherwise provider ids, then (if enabled) title + year.
 /// </summary>
 public class WatchOrderResolver
 {
@@ -74,13 +74,14 @@ public class WatchOrderResolver
         var seriesCache = new Dictionary<string, (BaseItem? Item, MatchStatus Status)>(StringComparer.OrdinalIgnoreCase);
         var episodeCache = new Dictionary<Guid, List<BaseItem>>();
 
-        // Every film and series the order names by provider id, fetched in one go per kind: Jellyfin reads through the
+        // Films, series and specifically identified episodes are fetched in one go per kind: Jellyfin reads through the
         // whole library for each provider-id query, so one per entry is very slow on a big library.
         var steps = WatchOrderParser.Expand(definition);
         var byId = new Dictionary<BaseItemKind, IReadOnlyList<BaseItem>>
         {
             [BaseItemKind.Movie] = FetchByProviderIds(BaseItemKind.Movie, steps.Where(s => s.Type == WatchOrderEntryType.Movie)),
-            [BaseItemKind.Series] = FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie))
+            [BaseItemKind.Series] = FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie)),
+            [BaseItemKind.Episode] = FetchByProviderIds(BaseItemKind.Episode, steps.Where(s => s.Type == WatchOrderEntryType.Episode), episodeIds: true)
         };
 
         // Which series each step belongs to (the library's series id when it's there, else the order's name), for
@@ -111,9 +112,20 @@ public class WatchOrderResolver
 
                 case WatchOrderEntryType.Episode:
                 {
-                    var (series, status) = FindSeries(step, allowTitle, seriesCache, byId);
-                    var episode = series is null ? null : FindEpisodes(series, step.Season!.Value, step.Episode, episodeCache).FirstOrDefault();
-                    Add(resolved, step, step.Label, episode, episode is null ? MatchStatus.Missing : status, optional);
+                    var episode = step.EpisodeProviderIds.Count == 0
+                        ? null
+                        : FindTopLevel(BaseItemKind.Episode, null, null, step.EpisodeProviderIds, false, byId).Item;
+                    var status = episode is null ? MatchStatus.Missing : MatchStatus.Matched;
+                    if (episode is null)
+                    {
+                        var (series, seriesStatus) = FindSeries(step, allowTitle, seriesCache, byId);
+                        episode = series is null || step.Season is null || step.Episode is null
+                            ? null
+                            : FindEpisodes(series, step.Season.Value, step.Episode, episodeCache).FirstOrDefault();
+                        status = episode is null ? MatchStatus.Missing : seriesStatus;
+                    }
+
+                    Add(resolved, step, step.Label, episode, status, optional);
                     break;
                 }
 
@@ -353,7 +365,7 @@ public class WatchOrderResolver
     }
 
     /// <summary>
-    /// Looks up the films and series of several orders by provider id in one query per kind. With
+    /// Looks up the films, series and specifically identified episodes of several orders by provider id in one query per kind. With
     /// <see cref="CachedLibraryLookup"/> in front of the library, resolving each order afterwards finds them all
     /// remembered, rather than reading through the library once per order.
     /// </summary>
@@ -363,11 +375,12 @@ public class WatchOrderResolver
         var steps = definitions.SelectMany(WatchOrderParser.Expand).ToList();
         FetchByProviderIds(BaseItemKind.Movie, steps.Where(s => s.Type == WatchOrderEntryType.Movie));
         FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie));
+        FetchByProviderIds(BaseItemKind.Episode, steps.Where(s => s.Type == WatchOrderEntryType.Episode), episodeIds: true);
     }
 
-    private IReadOnlyList<BaseItem> FetchByProviderIds(BaseItemKind kind, IEnumerable<WatchOrderStep> steps)
+    private IReadOnlyList<BaseItem> FetchByProviderIds(BaseItemKind kind, IEnumerable<WatchOrderStep> steps, bool episodeIds = false)
     {
-        var pairs = steps.SelectMany(s => s.ProviderIds).Distinct().ToList();
+        var pairs = steps.SelectMany(s => episodeIds ? s.EpisodeProviderIds : s.ProviderIds).Distinct().ToList();
         return pairs.Count == 0 ? Array.Empty<BaseItem>() : _library.FindByProviderIds(kind, pairs);
     }
 

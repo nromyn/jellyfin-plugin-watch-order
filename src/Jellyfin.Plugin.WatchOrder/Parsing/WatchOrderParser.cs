@@ -106,10 +106,12 @@ public static partial class WatchOrderParser
             var e = definition.Entries[i];
             var at = $"entries[{i}]";
             var hasIds = e.ProviderIds.Count > 0;
+            var hasEpisodeIds = e.EpisodeProviderIds.Count > 0;
 
             switch (e.Type)
             {
                 case WatchOrderEntryType.Movie:
+                    RejectEpisodeIds(e, at, hasEpisodeIds, errors);
                     if (string.IsNullOrWhiteSpace(e.Title) && !hasIds)
                     {
                         errors.Add($"{at}: a movie needs a title or providerIds.");
@@ -118,7 +120,7 @@ public static partial class WatchOrderParser
                     break;
 
                 case WatchOrderEntryType.Episode:
-                    RequireSeries(e, at, hasIds, errors);
+                    RequireSeries(e, at, hasIds || hasEpisodeIds, errors);
                     if (e.Season is null || e.Episode is null)
                     {
                         errors.Add($"{at}: an episode needs season and episode.");
@@ -127,6 +129,7 @@ public static partial class WatchOrderParser
                     break;
 
                 case WatchOrderEntryType.Episodes:
+                    RejectEpisodeIds(e, at, hasEpisodeIds, errors);
                     RequireSeries(e, at, hasIds, errors);
                     if (e.Season is null || e.From is null || e.To is null)
                     {
@@ -140,6 +143,7 @@ public static partial class WatchOrderParser
                     break;
 
                 case WatchOrderEntryType.Season:
+                    RejectEpisodeIds(e, at, hasEpisodeIds, errors);
                     RequireSeries(e, at, hasIds, errors);
                     if (e.Season is null)
                     {
@@ -189,7 +193,10 @@ public static partial class WatchOrderParser
                     break;
 
                 case WatchOrderEntryType.Episode:
-                    steps.Add(new WatchOrderStep(i, WatchOrderEntryType.Episode, e.Series, e.Year, e.Season, e.Episode, ids, e.Note));
+                    steps.Add(new WatchOrderStep(i, WatchOrderEntryType.Episode, e.Series, e.Year, e.Season, e.Episode, ids, e.Note)
+                    {
+                        EpisodeProviderIds = e.EpisodeProviderIds
+                    });
                     break;
 
                 case WatchOrderEntryType.Episodes:
@@ -248,6 +255,14 @@ public static partial class WatchOrderParser
         if (string.IsNullOrWhiteSpace(e.Series) && !hasIds)
         {
             errors.Add($"{at}: needs a series name or the series' providerIds.");
+        }
+    }
+
+    private static void RejectEpisodeIds(WatchOrderEntry e, string at, bool hasEpisodeIds, List<string> errors)
+    {
+        if (hasEpisodeIds)
+        {
+            errors.Add($"{at}: episodeProviderIds only applies to a single episode entry.");
         }
     }
 

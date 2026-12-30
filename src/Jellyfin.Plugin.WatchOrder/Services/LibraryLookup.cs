@@ -19,11 +19,11 @@ namespace Jellyfin.Plugin.WatchOrder.Services;
 public interface ILibraryLookup
 {
     /// <summary>
-    /// Finds films or series with any of the given provider ids (exact provider name and value), with their provider
+    /// Finds items of the given kind with any of the given provider ids (exact provider name and value), with their provider
     /// ids filled in so the caller can tell which item has which. The resolver asks once per order with every id in it:
-    /// Jellyfin can't use an index for these, so each query reads through every film or series in the library.
+    /// Jellyfin can't use an index for these, so each query reads through every item of that kind in the library.
     /// </summary>
-    /// <param name="kind">Movie or Series.</param>
+    /// <param name="kind">Movie, Series or Episode.</param>
     /// <param name="providerIds">(provider name, id) pairs.</param>
     /// <returns>The items that have at least one of them, in any order.</returns>
     IReadOnlyList<BaseItem> FindByProviderIds(BaseItemKind kind, IReadOnlyCollection<KeyValuePair<string, string>> providerIds);

@@ -93,6 +93,9 @@ export default function (view) {
             if (key === 'providerIds' && Object.keys(value).length === 0) {
                 continue;
             }
+            if (key === 'episodeProviderIds' && Object.keys(value).length === 0) {
+                continue;
+            }
             if (key === 'section') {
                 // An empty heading is no section.
                 if (String(value).trim()) {
@@ -107,7 +110,7 @@ export default function (view) {
 
     // Fields the builder edits. Anything else in an order (from a newer plugin, or another tool) is kept as it is.
     const KNOWN_ORDER_FIELDS = ['schemaversion', 'id', 'name', 'description', 'author', 'version', 'source', 'image', 'entries'];
-    const KNOWN_ENTRY_FIELDS = ['type', 'title', 'year', 'series', 'season', 'episode', 'from', 'to', 'providerids', 'note', 'optional', 'recommended', 'section'];
+    const KNOWN_ENTRY_FIELDS = ['type', 'title', 'year', 'series', 'season', 'episode', 'from', 'to', 'providerids', 'episodeproviderids', 'note', 'optional', 'recommended', 'section'];
     const KNOWN_IMAGE_FIELDS = ['type', 'title', 'year', 'providerids', 'url'];
 
     function otherFields(obj, known) {
@@ -143,6 +146,7 @@ export default function (view) {
                     from: pick(e, 'from'),
                     to: pick(e, 'to'),
                     providerIds: { ...(pick(e, 'providerIds') || {}) },
+                    episodeProviderIds: { ...(pick(e, 'episodeProviderIds') || {}) },
                     note: pick(e, 'note'),
                     optional: pick(e, 'optional') === true,
                     recommended: pick(e, 'optional') === true && pick(e, 'recommended') === true,
@@ -1910,10 +1914,11 @@ export default function (view) {
      * Renders the "which episodes?" picker for a series.
      * @param {HTMLElement} container Where to render.
      * @param {{name: string, year?: number, providerIds: object}} series The series.
-     * @param {{seasons: {number: number, label: string}[], loadEpisodes: (season: number) => Promise<{number: number, label: string}[]>}|null} library
+     * @param {{seasons: {number: number, label: string}[], loadEpisodes: (season: number) => Promise<{number: number, label: string, providerIds: object}[]>}|null} library
      *        Season and episode lists when the series is in the library; null to type numbers instead.
      */
     function renderSeriesPicker(container, series, library) {
+        let loadedEpisodes = [];
         const numberInput = (attr, label, min = 0) =>
             `<div class="inputContainer wo-narrow" ${attr}><input is="emby-input" type="number" min="${min}" label="${label}" /></div>`;
         const selectInput = (attr, label) =>
@@ -1963,6 +1968,7 @@ export default function (view) {
                 return;
             }
             const episodes = await library.loadEpisodes(Number(field('season').value));
+            loadedEpisodes = episodes;
             const options = episodes.map((ep) => `<option value="${ep.number}">${esc(ep.label)}</option>`).join('');
             for (const name of ['from', 'to', 'episode']) {
                 field(name).innerHTML = options;
@@ -1981,6 +1987,7 @@ export default function (view) {
             const mode = field('mode').value;
             const season = num(field('season').value);
             const base = { series: series.name, year: series.year, providerIds: keptIds(series.providerIds), season };
+            const episodeIds = (number) => loadedEpisodes.find((ep) => ep.number === number)?.providerIds || {};
             errorsEl.textContent = '';
 
             if (season === undefined) {
@@ -2000,14 +2007,16 @@ export default function (view) {
                     errorsEl.textContent = 'The first episode comes after the last one.';
                     return;
                 }
-                addEntries([from === to ? { type: 'episode', ...base, episode: from } : { type: 'episodes', ...base, from, to }]);
+                addEntries([from === to
+                    ? { type: 'episode', ...base, episode: from, episodeProviderIds: episodeIds(from) }
+                    : { type: 'episodes', ...base, from, to }]);
             } else {
                 const episode = num(field('episode').value);
                 if (episode === undefined) {
                     errorsEl.textContent = 'Choose an episode.';
                     return;
                 }
-                addEntries([{ type: 'episode', ...base, episode }]);
+                addEntries([{ type: 'episode', ...base, episode, episodeProviderIds: episodeIds(episode) }]);
             }
         });
 
@@ -2099,10 +2108,10 @@ export default function (view) {
             seasons,
             loadEpisodes: async (number) => {
                 const season = seasons.find((s) => s.number === number);
-                const episodes = (await getJson(`Shows/${item.Id}/Episodes`, { seasonId: season.id })).Items || [];
+                const episodes = (await getJson(`Shows/${item.Id}/Episodes`, { seasonId: season.id, fields: 'ProviderIds' })).Items || [];
                 return episodes
                     .filter((ep) => ep.IndexNumber !== null && ep.IndexNumber !== undefined)
-                    .map((ep) => ({ number: ep.IndexNumber, label: `E${pad(ep.IndexNumber)} · ${ep.Name || ''}` }));
+                    .map((ep) => ({ number: ep.IndexNumber, label: `E${pad(ep.IndexNumber)} · ${ep.Name || ''}`, providerIds: keptIds(ep.ProviderIds) }));
             }
         });
     }
@@ -2220,11 +2229,14 @@ export default function (view) {
         const type = $('#woManualType').value;
         const title = $('#woManualTitle').value.trim();
         const providerIds = keptIds({ Tmdb: $('#woManualTmdb').value.trim(), Imdb: $('#woManualImdb').value.trim(), Tvdb: $('#woManualTvdb').value.trim() });
-        const entry = { type, year: num($('#woManualYear').value), providerIds };
+        const episodeProviderIds = type === 'episode'
+            ? keptIds({ Tmdb: $('#woManualEpisodeTmdb').value.trim(), Imdb: $('#woManualEpisodeImdb').value.trim(), Tvdb: $('#woManualEpisodeTvdb').value.trim() })
+            : {};
+        const entry = { type, year: num($('#woManualYear').value), providerIds, episodeProviderIds };
         const errors = [];
 
-        if (!title && !Object.keys(providerIds).length) {
-            errors.push(type === 'movie' ? 'Enter a film title or an ID.' : 'Enter a series name or an ID.');
+        if (!title && !Object.keys(providerIds).length && !Object.keys(episodeProviderIds).length) {
+            errors.push(type === 'movie' ? 'Enter a film title or an ID.' : type === 'episode' ? 'Enter a series name, a series ID or an episode ID.' : 'Enter a series name or an ID.');
         }
         if (type === 'movie') {
             entry.title = title;

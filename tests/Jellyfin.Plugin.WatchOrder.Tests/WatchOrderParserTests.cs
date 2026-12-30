@@ -48,6 +48,40 @@ public class WatchOrderParserTests
     }
 
     [Fact]
+    public void EpisodeProviderIds_AreNormalisedAndRoundTripSeparatelyFromSeriesIds()
+    {
+        const string json = """{ "id": "ok", "name": "x", "entries": [ { "type": "episode", "series": "Show", "season": 1, "episode": 2, "providerIds": { "tvdb": "series-1" }, "episodeProviderIds": { "imdb": "tt123", "TMDB": " episode-1 " } } ] }""";
+
+        Assert.True(WatchOrderParser.TryParse(json, out var definition, out var errors), string.Join("; ", errors));
+        var entry = Assert.Single(definition!.Entries);
+        Assert.Equal("series-1", entry.ProviderIds["Tvdb"]);
+        Assert.Equal("episode-1", entry.EpisodeProviderIds["tmdb"]);
+        Assert.Equal("tt123", entry.EpisodeProviderIds["Imdb"]);
+
+        var serialized = System.Text.Json.JsonSerializer.Serialize(definition, WatchOrderParser.JsonOptions);
+        Assert.True(WatchOrderParser.TryParse(serialized, out var roundTripped, out errors), string.Join("; ", errors));
+        Assert.Equal("series-1", Assert.Single(roundTripped!.Entries).ProviderIds["Tvdb"]);
+        Assert.Equal("episode-1", Assert.Single(roundTripped.Entries).EpisodeProviderIds["Tmdb"]);
+    }
+
+    [Fact]
+    public void LegacyEpisodeEntry_RoundTripsWithSeriesIdsAndWithoutEpisodeIds()
+    {
+        const string json = """{ "schemaVersion": 1, "id": "legacy", "name": "Legacy", "entries": [ { "type": "episode", "series": "Show", "season": 1, "episode": 3, "providerIds": { "Tvdb": "series-id" } } ] }""";
+
+        Assert.True(WatchOrderParser.TryParse(json, out var definition, out var errors), string.Join("; ", errors));
+        var entry = Assert.Single(definition!.Entries);
+        Assert.Equal("series-id", entry.ProviderIds["Tvdb"]);
+        Assert.Empty(entry.EpisodeProviderIds);
+
+        var serialized = System.Text.Json.JsonSerializer.Serialize(definition, WatchOrderParser.JsonOptions);
+        Assert.True(WatchOrderParser.TryParse(serialized, out var migrated, out errors), string.Join("; ", errors));
+        var migratedEntry = Assert.Single(migrated!.Entries);
+        Assert.Equal("series-id", migratedEntry.ProviderIds["Tvdb"]);
+        Assert.Empty(migratedEntry.EpisodeProviderIds);
+    }
+
+    [Fact]
     public void Expand_TurnsRangesIntoOneStepPerEpisode_AndKeepsSeasonsWhole()
     {
         WatchOrderParser.TryParse(ValidOrder, out var def, out _);
@@ -67,6 +101,7 @@ public class WatchOrderParserTests
     [InlineData("""{ "id": "ok", "name": "x", "entries": [] }""", "at least one entry")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "movie" } ] }""", "needs a title or providerIds")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "episode", "series": "s", "season": 1 } ] }""", "needs season and episode")]
+    [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "season", "series": "s", "season": 1, "episodeProviderIds": { "Tvdb": "123" } } ] }""", "only applies to a single episode")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "episodes", "series": "s", "season": 1, "from": 5, "to": 2 } ] }""", "is after to")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "season" , "series": "s" } ] }""", "needs season")]
     [InlineData("""{ "schemaVersion": 99, "id": "ok", "name": "x", "entries": [ { "type": "movie", "title": "x" } ] }""", "newer than this plugin")]

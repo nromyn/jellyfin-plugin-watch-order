@@ -25,7 +25,7 @@ An order is a JSON file with a list of entries, watched top to bottom. Comments 
 | `type` | Required fields | Expands to |
 | --- | --- | --- |
 | `movie` | `title` or `providerIds` | one film |
-| `episode` | `series` or `providerIds`, `season`, `episode` | one episode |
+| `episode` | `series` or `providerIds` or `episodeProviderIds`, `season`, `episode` | one episode |
 | `episodes` | `series` or `providerIds`, `season`, `from`, `to` | every episode from `from` to `to` (inclusive) |
 | `season` | `series` or `providerIds`, `season` | every episode in that season that's in your library |
 
@@ -68,10 +68,29 @@ The image is shown until someone starts the order; after that their tile shows w
 
 Each entry is matched to your library in this order:
 
-1. **Provider ids.** `providerIds` belong to the film, or to the *series* for episode entries. Keys are case-insensitive: `Tmdb`, `Imdb`, `Tvdb` (plus any other provider Jellyfin knows). This is the reliable option, so use it in orders you share. Collection ids such as `TmdbCollection` are ignored, because every film in a collection shares one and it would match the wrong film.
+1. **Provider ids.** `providerIds` belong to the film, or to the *series* for episode entries (this remains the meaning for existing files). For a single episode, `episodeProviderIds` can identify the episode itself and is tried first; if it isn't found, the plugin falls back to the series and season/episode numbers. Both fields accept case-insensitive provider keys such as `Tmdb`, `Imdb` and `Tvdb`. Collection ids such as `TmdbCollection` are ignored, because every film in a collection shares one and it would match the wrong film.
 2. **Title and year.** Used if no id matches and *Fall back to title and year* is on. The year may be off by one, because sources disagree on release years. These matches show as "matched by title" in the admin view so you can check them.
 
 Episode numbers follow your library's numbering, which comes from your metadata provider. If you use an alternative episode order (DVD, absolute), write the order using that numbering.
+
+### Migrating existing orders
+
+No whole-file conversion is needed: `schemaVersion: 1` remains current, and existing episode entries keep their original meaning. For example, an old entry's `providerIds` still identify its series, and the resolver continues matching it by series plus season and episode number.
+
+To make a single-episode entry independent of local episode numbering, keep its existing fields and add `episodeProviderIds` with an ID for that exact episode:
+
+```json
+{
+  "type": "episode",
+  "series": "Some Show",
+  "season": 1,
+  "episode": 3,
+  "providerIds": { "Tvdb": "series-id" },
+  "episodeProviderIds": { "Tvdb": "episode-id" }
+}
+```
+
+Episode IDs cannot be derived from a series ID; obtain them from the relevant metadata provider. The new ID is tried first, with the original series-and-number match retained as a fallback. The builder writes episode IDs for single episodes selected from the library and lets you enter them when adding an episode manually. Season and range entries continue using the series IDs and numbering already in use.
 
 ## Example
 
@@ -83,7 +102,7 @@ Episode numbers follow your library's numbering, which comes from your metadata 
     { "type": "movie", "title": "Some Film", "year": 2008, "providerIds": { "Tmdb": "12345" } },
     { "type": "season", "series": "Some Show", "season": 1 },
     { "type": "episodes", "series": "Some Show", "season": 2, "from": 1, "to": 4 },
-    { "type": "episode", "series": "Crossover Show", "season": 3, "episode": 8, "note": "Crossover part 2", "optional": true }
+    { "type": "episode", "series": "Crossover Show", "season": 3, "episode": 8, "episodeProviderIds": { "Tvdb": "1234567" }, "note": "Crossover part 2", "optional": true }
   ]
 }
 ```
