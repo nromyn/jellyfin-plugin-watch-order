@@ -35,6 +35,7 @@ public class WatchOrderController : ControllerBase
     private readonly ReadyMadeOrders _readyMade;
     private readonly OrderLinks _links;
     private readonly OrderImageStore _images;
+    private readonly EpisodeMetadataLookup _episodeMetadata;
 
     public WatchOrderController(
         WatchOrderService service,
@@ -46,8 +47,10 @@ public class WatchOrderController : ControllerBase
         OrderOriginStore origins,
         ReadyMadeOrders readyMade,
         OrderLinks links,
-        OrderImageStore images)
+        OrderImageStore images,
+        EpisodeMetadataLookup episodeMetadata)
     {
+        _episodeMetadata = episodeMetadata;
         _images = images;
         _origins = origins;
         _readyMade = readyMade;
@@ -58,6 +61,44 @@ public class WatchOrderController : ControllerBase
         _progress = progress;
         _userState = userState;
         _playlists = playlists;
+    }
+
+    /// <summary>Looks up discrete episode metadata for a range or whole season selected in the order builder.</summary>
+    [HttpPost("EpisodeMetadata")]
+    [Authorize(Policy = AdminPolicy)]
+    public async Task<ActionResult<IReadOnlyList<EpisodeMetadata>>> GetEpisodeMetadata(
+        [FromBody] EpisodeMetadataLookupRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Season < 0 || request.SeriesProviderIds.Count == 0)
+        {
+            return BadRequest(new { title = "A series provider ID and non-negative season are required to look up episode metadata." });
+        }
+
+        var providerName = string.IsNullOrWhiteSpace(request.SearchProviderName) ? null : request.SearchProviderName.Trim();
+        if (request.WholeSeason)
+        {
+            return Ok(await _episodeMetadata.GetSeason(
+                request.SeriesName,
+                request.SeriesProviderIds,
+                providerName,
+                request.Season,
+                cancellationToken).ConfigureAwait(false));
+        }
+
+        if (request.From is not { } from || request.To is not { } to || from < 0 || to < from || to - from + 1 > EpisodeMetadataLookup.MaxEpisodesPerLookup)
+        {
+            return BadRequest(new { title = $"Provide an ordered episode range of no more than {EpisodeMetadataLookup.MaxEpisodesPerLookup} episodes." });
+        }
+
+        return Ok(await _episodeMetadata.GetRange(
+            request.SeriesName,
+            request.SeriesProviderIds,
+            providerName,
+            request.Season,
+            from,
+            to,
+            cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>Lists every order.</summary>

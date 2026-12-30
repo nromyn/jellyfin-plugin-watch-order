@@ -167,6 +167,11 @@ public static partial class WatchOrderParser
             {
                 errors.Add($"{at}: season and episode numbers cannot be negative.");
             }
+
+            if (e.Type != WatchOrderEntryType.Episode && (e.EpisodeTitle is not null || e.EpisodeYear is not null))
+            {
+                errors.Add($"{at}: episodeTitle and episodeYear only apply to a single episode entry.");
+            }
         }
 
         return errors;
@@ -195,7 +200,9 @@ public static partial class WatchOrderParser
                 case WatchOrderEntryType.Episode:
                     steps.Add(new WatchOrderStep(i, WatchOrderEntryType.Episode, e.Series, e.Year, e.Season, e.Episode, ids, e.Note)
                     {
-                        EpisodeProviderIds = e.EpisodeProviderIds
+                        EpisodeProviderIds = e.EpisodeProviderIds,
+                        EpisodeTitle = e.EpisodeTitle,
+                        EpisodeYear = e.EpisodeYear
                     });
                     break;
 

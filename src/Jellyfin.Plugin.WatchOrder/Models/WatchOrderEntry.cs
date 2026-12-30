@@ -42,6 +42,12 @@ public sealed class WatchOrderEntry
     /// <summary>Gets or sets the episode number (for <see cref="WatchOrderEntryType.Episode"/>).</summary>
     public int? Episode { get; set; }
 
+    /// <summary>Gets or sets the episode title, when known.</summary>
+    public string? EpisodeTitle { get; set; }
+
+    /// <summary>Gets or sets the episode's production year, when known.</summary>
+    public int? EpisodeYear { get; set; }
+
     /// <summary>Gets or sets the first episode of a range (inclusive).</summary>
     public int? From { get; set; }
 

@@ -20,3 +20,11 @@ jobs:
 
       - name: Test (includes validating every file in orders/)
         run: dotnet test Jellyfin.Plugin.WatchOrder.sln --configuration Release --no-build
+
+      - name: Test order-builder episode selection
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.15.1
+
+      - name: Test order-builder episode entries
+        run: node --test tests/configPageEpisodeEntries.test.mjs

@@ -50,18 +50,22 @@ public class WatchOrderParserTests
     [Fact]
     public void EpisodeProviderIds_AreNormalisedAndRoundTripSeparatelyFromSeriesIds()
     {
-        const string json = """{ "id": "ok", "name": "x", "entries": [ { "type": "episode", "series": "Show", "season": 1, "episode": 2, "providerIds": { "tvdb": "series-1" }, "episodeProviderIds": { "imdb": "tt123", "TMDB": " episode-1 " } } ] }""";
+        const string json = """{ "id": "ok", "name": "x", "entries": [ { "type": "episode", "series": "Show", "season": 1, "episode": 2, "episodeTitle": "Pilot", "episodeYear": 2024, "providerIds": { "tvdb": "series-1" }, "episodeProviderIds": { "imdb": "tt123", "TMDB": " episode-1 " } } ] }""";
 
         Assert.True(WatchOrderParser.TryParse(json, out var definition, out var errors), string.Join("; ", errors));
         var entry = Assert.Single(definition!.Entries);
         Assert.Equal("series-1", entry.ProviderIds["Tvdb"]);
         Assert.Equal("episode-1", entry.EpisodeProviderIds["tmdb"]);
         Assert.Equal("tt123", entry.EpisodeProviderIds["Imdb"]);
+        Assert.Equal("Pilot", entry.EpisodeTitle);
+        Assert.Equal(2024, entry.EpisodeYear);
 
         var serialized = System.Text.Json.JsonSerializer.Serialize(definition, WatchOrderParser.JsonOptions);
         Assert.True(WatchOrderParser.TryParse(serialized, out var roundTripped, out errors), string.Join("; ", errors));
         Assert.Equal("series-1", Assert.Single(roundTripped!.Entries).ProviderIds["Tvdb"]);
         Assert.Equal("episode-1", Assert.Single(roundTripped.Entries).EpisodeProviderIds["Tmdb"]);
+        Assert.Equal("Pilot", Assert.Single(roundTripped.Entries).EpisodeTitle);
+        Assert.Equal(2024, Assert.Single(roundTripped.Entries).EpisodeYear);
     }
 
     [Fact]
@@ -102,6 +106,7 @@ public class WatchOrderParserTests
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "movie" } ] }""", "needs a title or providerIds")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "episode", "series": "s", "season": 1 } ] }""", "needs season and episode")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "season", "series": "s", "season": 1, "episodeProviderIds": { "Tvdb": "123" } } ] }""", "only applies to a single episode")]
+    [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "episodes", "series": "s", "season": 1, "from": 1, "to": 2, "episodeTitle": "Pilot" } ] }""", "only apply to a single episode")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "episodes", "series": "s", "season": 1, "from": 5, "to": 2 } ] }""", "is after to")]
     [InlineData("""{ "id": "ok", "name": "x", "entries": [ { "type": "season" , "series": "s" } ] }""", "needs season")]
     [InlineData("""{ "schemaVersion": 99, "id": "ok", "name": "x", "entries": [ { "type": "movie", "title": "x" } ] }""", "newer than this plugin")]

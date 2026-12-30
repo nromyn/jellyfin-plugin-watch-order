@@ -17,6 +17,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<WatchOrderStore>();
         serviceCollection.AddSingleton<ILibraryLookup, CachedLibraryLookup>();
+        serviceCollection.AddSingleton<EpisodeMetadataLookup>();
         serviceCollection.AddSingleton<WatchOrderResolver>();
         serviceCollection.AddSingleton<WatchOrderService>();
         serviceCollection.AddSingleton<WatchOrderProgressService>();

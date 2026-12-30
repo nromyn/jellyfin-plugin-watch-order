@@ -153,6 +153,7 @@ All routes need a signed-in user. Routes marked 🔒 need an administrator.
 | GET 🔒 | `/WatchOrder/Orders/{id}/Definition` | Raw definition, for export |
 | POST 🔒 | `/WatchOrder/Orders` | Import or replace an order |
 | POST 🔒 | `/WatchOrder/Preview` | Match a draft against the library without saving (used by the builder) |
+| POST 🔒 | `/WatchOrder/EpisodeMetadata` | Look up episode metadata for a selected range or season in the order builder |
 | DELETE 🔒 | `/WatchOrder/Orders/{id}` | Delete an order |
 | POST 🔒 | `/WatchOrder/Refresh` | Re-match every order now |
 | GET 🔒 | `/WatchOrder/WebClientStatus` | Whether the user page is active |

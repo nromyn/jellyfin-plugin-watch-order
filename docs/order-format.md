@@ -86,11 +86,13 @@ To make a single-episode entry independent of local episode numbering, keep its 
   "season": 1,
   "episode": 3,
   "providerIds": { "Tvdb": "series-id" },
-  "episodeProviderIds": { "Tvdb": "episode-id" }
+  "episodeProviderIds": { "Tvdb": "episode-id" },
+  "episodeTitle": "Episode title",
+  "episodeYear": 2024
 }
 ```
 
-Episode IDs cannot be derived from a series ID; obtain them from the relevant metadata provider. The new ID is tried first, with the original series-and-number match retained as a fallback. The builder writes episode IDs for single episodes selected from the library and lets you enter them when adding an episode manually. Season and range entries continue using the series IDs and numbering already in use.
+Episode IDs cannot be derived from a series ID; obtain them from the relevant metadata provider. The new ID is tried first, with the original series-and-number match retained as a fallback. The builder writes each selected episode as its own entry with the episode's available provider IDs, title and production year. Season and range selections are expanded to just the selected episodes; they do not add items outside that selection. Metadata-provider lookups are limited to 100 episodes per request; whole-season lookup stops after three consecutive episode numbers with no provider result.
 
 ## Example
 

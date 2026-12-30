@@ -25,12 +25,16 @@ public sealed record WatchOrderStep(
 {
     /// <summary>Gets the provider ids of one episode.</summary>
     public IReadOnlyDictionary<string, string> EpisodeProviderIds { get; init; } = new Dictionary<string, string>();
+    /// <summary>Gets the episode title, when known.</summary>
+    public string? EpisodeTitle { get; init; }
+    /// <summary>Gets the episode's production year, when known.</summary>
+    public int? EpisodeYear { get; init; }
 
     /// <summary>Gets a human-readable label, e.g. <c>Andor S01E03</c>.</summary>
     public string Label => Type switch
     {
         WatchOrderEntryType.Movie => Year is null ? Title ?? "?" : $"{Title} ({Year})",
         WatchOrderEntryType.Season => $"{Title} Season {Season}",
-        _ => $"{(string.IsNullOrWhiteSpace(Title) ? string.Empty : Title + " ")}S{Season:00}E{Episode:00}"
+        _ => $"{(string.IsNullOrWhiteSpace(Title) ? string.Empty : Title + " ")}S{Season:00}E{Episode:00}{(string.IsNullOrWhiteSpace(EpisodeTitle) ? string.Empty : " · " + EpisodeTitle)}"
     };
 }

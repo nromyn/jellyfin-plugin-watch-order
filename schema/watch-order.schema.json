@@ -59,7 +59,7 @@
           "anyOf": [{ "required": ["title"] }, { "required": ["providerIds"] }]
         },
         {
-          "properties": { "type": { "const": "episode" }, "series": { "type": "string" }, "season": { "type": "integer", "minimum": 0 }, "episode": { "type": "integer", "minimum": 0 }, "episodeProviderIds": { "$ref": "#/$defs/providerIds", "description": "Provider ids for this episode, tried before series ids and season/episode numbers." } },
+          "properties": { "type": { "const": "episode" }, "series": { "type": "string" }, "season": { "type": "integer", "minimum": 0 }, "episode": { "type": "integer", "minimum": 0 }, "episodeTitle": { "type": "string", "description": "Episode title, when known." }, "episodeYear": { "type": "integer", "minimum": 1880, "description": "Episode production year, when known." }, "episodeProviderIds": { "$ref": "#/$defs/providerIds", "description": "Provider ids for this episode, tried before series ids and season/episode numbers." } },
           "required": ["season", "episode"],
           "anyOf": [{ "required": ["series"] }, { "required": ["providerIds"] }, { "required": ["episodeProviderIds"] }]
         },
