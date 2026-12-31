@@ -482,6 +482,23 @@ public class WatchOrderController : ControllerBase
         return Ok(resolved);
     }
 
+    /// <summary>Explicitly expands ranges/seasons and adds episode ids to a draft without saving it.</summary>
+    /// <param name="definition">The draft to update.</param>
+    /// <returns>The updated draft and warnings for entries that could not be matched.</returns>
+    [HttpPost("BackfillEpisodeProviderIds")]
+    [Authorize(Policy = AdminPolicy)]
+    [Consumes(MediaTypeNames.Application.Json)]
+    public ActionResult<EpisodeMetadataUpdateResult> BackfillEpisodeProviderIds([FromBody] WatchOrderDefinition definition)
+    {
+        var errors = WatchOrderParser.Validate(definition);
+        if (errors.Count > 0)
+        {
+            return BadRequest(new { Errors = errors });
+        }
+
+        return Ok(_service.BackfillEpisodeProviderIds(definition));
+    }
+
     /// <summary>Gets an order's picture: an admin's upload, or the server's copy of the order's image link.</summary>
     /// <param name="id">The order id.</param>
     /// <returns>The picture, or 404.</returns>

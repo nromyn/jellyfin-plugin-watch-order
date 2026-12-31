@@ -54,6 +54,12 @@ public class WatchOrderService
     /// <returns>The resolved draft.</returns>
     public ResolvedWatchOrder Preview(WatchOrderDefinition definition) => _resolver.Resolve(definition);
 
+    /// <summary>Backfills episode ids on a draft only; saving remains a separate, explicit action.</summary>
+    /// <param name="definition">The draft to update.</param>
+    /// <returns>The updated draft and any entries that could not be resolved.</returns>
+    public EpisodeMetadataUpdateResult BackfillEpisodeProviderIds(WatchOrderDefinition definition)
+        => _resolver.BackfillEpisodeProviderIds(definition);
+
     /// <summary>Looks up the films and series of several orders in one go, so resolving each of them is quick.</summary>
     /// <param name="definitions">The orders.</param>
     public void Prefetch(IEnumerable<WatchOrderDefinition> definitions) => _resolver.Prefetch(definitions);

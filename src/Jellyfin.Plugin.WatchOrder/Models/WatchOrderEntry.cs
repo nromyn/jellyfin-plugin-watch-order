@@ -51,6 +51,7 @@ public sealed class WatchOrderEntry
     private static readonly string[] _knownProviders = { "Tmdb", "Imdb", "Tvdb", "TvMaze", "AniDB", "AniList" };
 
     private Dictionary<string, string> _providerIds = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _episodeProviderIds = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Gets or sets provider ids for the film, or for the series when the entry is an episode type.
@@ -60,23 +61,27 @@ public sealed class WatchOrderEntry
     public Dictionary<string, string> ProviderIds
     {
         get => _providerIds;
-        set
-        {
-            // System.Text.Json assigns a fresh dictionary, which would drop the case-insensitive comparer.
-            _providerIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, id) in value ?? new Dictionary<string, string>())
-            {
-                // Collection ids (e.g. TmdbCollection) are shared by every film in a collection,
-                // and Jellyfin matches on *any* id, so they would match the wrong film.
-                if (string.IsNullOrWhiteSpace(id) || key.Contains("Collection", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+        set => _providerIds = NormalizeProviderIds(value);
+    }
 
-                var canonical = _knownProviders.FirstOrDefault(p => p.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? key;
-                _providerIds[canonical] = id.Trim();
-            }
-        }
+    /// <summary>
+    /// Gets or sets provider ids of this specific episode. These supplement series-level
+    /// <see cref="ProviderIds"/> and disambiguate provider episode orders.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, string> EpisodeProviderIds
+    {
+        get => _episodeProviderIds;
+        set => _episodeProviderIds = NormalizeProviderIds(value);
+    }
+
+    /// <summary>Gets or sets the optional serialized episode IDs, omitting the field when there are none.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("episodeProviderIds")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? SerializedEpisodeProviderIds
+    {
+        get => _episodeProviderIds.Count == 0 ? null : _episodeProviderIds;
+        set => _episodeProviderIds = NormalizeProviderIds(value);
     }
 
     /// <summary>Gets or sets an optional note shown beside the entry, e.g. "Filler, but sets up the finale".</summary>
@@ -105,4 +110,23 @@ public sealed class WatchOrderEntry
     /// <summary>Gets or sets fields this version of the plugin doesn't know; kept as they are.</summary>
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? Extra { get; set; }
+
+    private static Dictionary<string, string> NormalizeProviderIds(Dictionary<string, string>? value)
+    {
+        // System.Text.Json assigns a fresh dictionary, which would drop the case-insensitive comparer.
+        var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, id) in value ?? new Dictionary<string, string>())
+        {
+            // Collection ids are shared by multiple items and could match the wrong one.
+            if (string.IsNullOrWhiteSpace(id) || key.Contains("Collection", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var canonical = _knownProviders.FirstOrDefault(p => p.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? key;
+            ids[canonical] = id.Trim();
+        }
+
+        return ids;
+    }
 }

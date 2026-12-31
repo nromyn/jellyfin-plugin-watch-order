@@ -23,6 +23,9 @@ public sealed record WatchOrderStep(
     IReadOnlyDictionary<string, string> ProviderIds,
     string? Note)
 {
+    /// <summary>Gets the episode's provider ids, when this is a single episode.</summary>
+    public IReadOnlyDictionary<string, string> EpisodeProviderIds { get; init; } = new Dictionary<string, string>();
+
     /// <summary>Gets a human-readable label, e.g. <c>Andor S01E03</c>.</summary>
     public string Label => Type switch
     {

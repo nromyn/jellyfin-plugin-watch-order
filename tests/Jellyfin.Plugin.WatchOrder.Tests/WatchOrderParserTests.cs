@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Jellyfin.Plugin.WatchOrder.Models;
 using Jellyfin.Plugin.WatchOrder.Parsing;
 using Xunit;
@@ -45,6 +46,35 @@ public class WatchOrderParserTests
         // Blank ids are dropped, and so are collection ids, which would match every film in the collection.
         Assert.Equal(new[] { "Imdb", "Tmdb" }, ids.Keys.OrderBy(k => k));
         Assert.Equal("1", ids["Tmdb"]);
+    }
+
+    [Fact]
+    public void EpisodeProviderIds_AreNormalisedAndLegacyEntriesStayWithoutThem()
+    {
+        const string json = """
+            {
+              "id": "episode-ids",
+              "name": "Episode IDs",
+              "entries": [
+                { "type": "episode", "series": "Show", "season": 1, "episode": 1 },
+                { "type": "episode", "series": "Show", "season": 1, "episode": 2,
+                  "providerIds": { "tvdb": "series-1" },
+                  "episodeProviderIds": { "imdb": " tt123 ", "TVDB": " episode-2 ", "TvdbCollection": "ignored" } }
+              ]
+            }
+            """;
+
+        Assert.True(WatchOrderParser.TryParse(json, out var definition, out var errors), string.Join("; ", errors));
+        var saved = JsonSerializer.Serialize(definition, WatchOrderParser.JsonOptions);
+        using var document = JsonDocument.Parse(saved);
+        var entries = document.RootElement.GetProperty("entries");
+
+        Assert.False(entries[0].TryGetProperty("episodeProviderIds", out _));
+        Assert.True(entries[1].TryGetProperty("episodeProviderIds", out var ids));
+        Assert.Equal("tt123", ids.GetProperty("Imdb").GetString());
+        Assert.Equal("episode-2", ids.GetProperty("Tvdb").GetString());
+        Assert.Equal("tt123", definition!.Entries[1].EpisodeProviderIds["Imdb"]);
+        Assert.DoesNotContain("TvdbCollection", saved, StringComparison.Ordinal);
     }
 
     [Fact]

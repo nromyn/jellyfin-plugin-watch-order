@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.WatchOrder.Models;
 using Jellyfin.Plugin.WatchOrder.Parsing;
 using Jellyfin.Plugin.WatchOrder.Services;
+using MediaBrowser.Model.Entities;
 using Xunit;
 
 namespace Jellyfin.Plugin.WatchOrder.Tests;
@@ -148,6 +149,75 @@ public sealed class ResolverTests
         Assert.Equal(eps[2].Id, step.ItemId);
         Assert.Equal("Andor S01E03", step.Label);
         Assert.Equal("Andor: Andor 1x3", step.DisplayName);
+    }
+
+    [Fact]
+    public void Episode_ByEpisodeProviderId_WhenProviderNumberingDiffers()
+    {
+        var show = _library.Show("Pilot Show", 2024, ("Tvdb", "series-id"));
+        var episodes = _library.Episodes(show, 1, new[] { 1, 2 });
+        episodes[1].SetProviderId("Imdb", "tt1234567");
+
+        var step = Assert.Single(Resolve("""
+            { "type": "episode", "series": "Pilot Show", "providerIds": { "Tvdb": "series-id" },
+              "season": 1, "episode": 1, "episodeProviderIds": { "Imdb": "tt1234567" } }
+            """).Steps);
+
+        Assert.Equal(episodes[1].Id, step.ItemId);
+        Assert.Equal(MatchStatus.Matched, step.Status);
+    }
+
+    [Fact]
+    public void EpisodeProviderId_DisambiguatesSplitEpisodesWithTheSameLibraryNumber()
+    {
+        var show = _library.Show("Pilot Show", 2024, ("Tvdb", "series-id"));
+        var episodes = _library.Episodes(show, 1, new[] { 1, 1 });
+        episodes[0].SetProviderId("Imdb", "tt1000001");
+        episodes[1].SetProviderId("Imdb", "tt1000002");
+
+        var step = Assert.Single(Resolve("""
+            { "type": "episode", "series": "Pilot Show", "providerIds": { "Tvdb": "series-id" },
+              "season": 1, "episode": 1, "episodeProviderIds": { "Imdb": "tt1000001" } }
+            """).Steps);
+
+        Assert.Equal(episodes[0].Id, step.ItemId);
+    }
+
+    [Fact]
+    public void Backfill_ExpandsRangesAndSeasons_AndKeepsUnresolvedEntriesAndOrder()
+    {
+        var show = _library.Show("Custom Order Show", 2024, ("Tvdb", "series-id"));
+        var episodes = _library.Episodes(show, 1, new[] { 3, 1 });
+        episodes[0].SetProviderId("Imdb", "tt0000300");
+        episodes[1].SetProviderId("Imdb", "tt0000100");
+        var film = _library.Film("Interleaved Film", 2024);
+        Assert.True(WatchOrderParser.TryParse("""
+            {
+              "id": "backfill",
+              "name": "Backfill",
+              "entries": [
+                { "type": "episodes", "series": "Custom Order Show", "providerIds": { "Tvdb": "series-id" },
+                  "season": 1, "from": 1, "to": 3 },
+                { "type": "movie", "title": "Interleaved Film" },
+                { "type": "season", "series": "Custom Order Show", "providerIds": { "Tvdb": "series-id" }, "season": 1 }
+              ]
+            }
+            """, out var definition, out var errors), string.Join("; ", errors));
+
+        var result = new WatchOrderResolver(_library).BackfillEpisodeProviderIds(definition!);
+
+        Assert.Same(definition, result.Definition);
+        Assert.Equal(4, result.EpisodeIdsAdded);
+        Assert.Contains(result.Warnings, warning => warning.Contains("S01E02", StringComparison.Ordinal));
+        Assert.Equal(new[]
+        {
+            WatchOrderEntryType.Episode, WatchOrderEntryType.Episode, WatchOrderEntryType.Episode,
+            WatchOrderEntryType.Movie, WatchOrderEntryType.Episode, WatchOrderEntryType.Episode
+        }, definition!.Entries.Select(entry => entry.Type));
+        Assert.Equal(new int?[] { 1, 2, 3, null, 1, 3 }, definition.Entries.Select(entry => entry.Episode));
+        Assert.Equal("tt0000100", definition.Entries[0].EpisodeProviderIds!["Imdb"]);
+        Assert.Empty(definition.Entries[1].EpisodeProviderIds);
+        Assert.Equal(film.Id, Assert.Single(Resolve("""{ "type": "movie", "title": "Interleaved Film" }""").Steps).ItemId);
     }
 
     [Fact]

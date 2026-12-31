@@ -32,7 +32,7 @@
   "$defs": {
     "providerIds": {
       "type": "object",
-      "description": "Jellyfin provider ids of the film, or of the series for episode entries.",
+      "description": "Jellyfin provider ids of the film, series, or episode.",
       "properties": {
         "Tmdb": { "type": "string" },
         "Imdb": { "type": "string", "pattern": "^tt\\d+$" },
@@ -59,7 +59,13 @@
           "anyOf": [{ "required": ["title"] }, { "required": ["providerIds"] }]
         },
         {
-          "properties": { "type": { "const": "episode" }, "series": { "type": "string" }, "season": { "type": "integer", "minimum": 0 }, "episode": { "type": "integer", "minimum": 0 } },
+          "properties": {
+            "type": { "const": "episode" },
+            "series": { "type": "string" },
+            "season": { "type": "integer", "minimum": 0 },
+            "episode": { "type": "integer", "minimum": 0 },
+            "episodeProviderIds": { "$ref": "#/$defs/providerIds", "description": "Provider ids for this episode, used before season/episode numbers to resolve alternate numbering." }
+          },
           "required": ["season", "episode"],
           "anyOf": [{ "required": ["series"] }, { "required": ["providerIds"] }]
         },

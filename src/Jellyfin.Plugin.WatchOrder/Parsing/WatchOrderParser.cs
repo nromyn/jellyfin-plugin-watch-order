@@ -189,7 +189,10 @@ public static partial class WatchOrderParser
                     break;
 
                 case WatchOrderEntryType.Episode:
-                    steps.Add(new WatchOrderStep(i, WatchOrderEntryType.Episode, e.Series, e.Year, e.Season, e.Episode, ids, e.Note));
+                    steps.Add(new WatchOrderStep(i, WatchOrderEntryType.Episode, e.Series, e.Year, e.Season, e.Episode, ids, e.Note)
+                    {
+                        EpisodeProviderIds = e.EpisodeProviderIds
+                    });
                     break;
 
                 case WatchOrderEntryType.Episodes:

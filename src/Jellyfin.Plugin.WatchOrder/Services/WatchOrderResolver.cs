@@ -2,6 +2,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.WatchOrder.Models;
 using Jellyfin.Plugin.WatchOrder.Parsing;
 using System.Diagnostics;
+using System.Text.Json;
 using MediaBrowser.Controller.Entities;
 using Microsoft.Extensions.Logging;
 
@@ -80,7 +81,8 @@ public class WatchOrderResolver
         var byId = new Dictionary<BaseItemKind, IReadOnlyList<BaseItem>>
         {
             [BaseItemKind.Movie] = FetchByProviderIds(BaseItemKind.Movie, steps.Where(s => s.Type == WatchOrderEntryType.Movie)),
-            [BaseItemKind.Series] = FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie))
+            [BaseItemKind.Series] = FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie)),
+            [BaseItemKind.Episode] = FetchByProviderIds(BaseItemKind.Episode, steps.Where(s => s.EpisodeProviderIds.Count > 0), episodeIds: true)
         };
 
         // Which series each step belongs to (the library's series id when it's there, else the order's name), for
@@ -112,8 +114,8 @@ public class WatchOrderResolver
                 case WatchOrderEntryType.Episode:
                 {
                     var (series, status) = FindSeries(step, allowTitle, seriesCache, byId);
-                    var episode = series is null ? null : FindEpisodes(series, step.Season!.Value, step.Episode, episodeCache).FirstOrDefault();
-                    Add(resolved, step, step.Label, episode, episode is null ? MatchStatus.Missing : status, optional);
+                    var episode = FindEpisode(step, series, byId[BaseItemKind.Episode], episodeCache);
+                    Add(resolved, step, step.Label, episode.Item, episode.Item is null ? MatchStatus.Missing : episode.ByProviderId ? MatchStatus.Matched : status, optional);
                     break;
                 }
 
@@ -363,11 +365,186 @@ public class WatchOrderResolver
         var steps = definitions.SelectMany(WatchOrderParser.Expand).ToList();
         FetchByProviderIds(BaseItemKind.Movie, steps.Where(s => s.Type == WatchOrderEntryType.Movie));
         FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie));
+        FetchByProviderIds(BaseItemKind.Episode, steps.Where(s => s.EpisodeProviderIds.Count > 0), episodeIds: true);
     }
 
-    private IReadOnlyList<BaseItem> FetchByProviderIds(BaseItemKind kind, IEnumerable<WatchOrderStep> steps)
+    /// <summary>
+    /// Explicitly adds episode ids to a draft and expands ranges and resolvable seasons into individual entries.
+    /// Entries that cannot be matched are retained and described in the warnings.
+    /// </summary>
+    public EpisodeMetadataUpdateResult BackfillEpisodeProviderIds(WatchOrderDefinition definition)
     {
-        var pairs = steps.SelectMany(s => s.ProviderIds).Distinct().ToList();
+        var result = new EpisodeMetadataUpdateResult { Definition = definition };
+        var steps = WatchOrderParser.Expand(definition);
+        var byId = new Dictionary<BaseItemKind, IReadOnlyList<BaseItem>>
+        {
+            [BaseItemKind.Movie] = Array.Empty<BaseItem>(),
+            [BaseItemKind.Series] = FetchByProviderIds(BaseItemKind.Series, steps.Where(s => s.Type != WatchOrderEntryType.Movie)),
+            [BaseItemKind.Episode] = FetchByProviderIds(BaseItemKind.Episode, steps.Where(s => s.EpisodeProviderIds.Count > 0), episodeIds: true)
+        };
+        var seriesCache = new Dictionary<string, (BaseItem? Item, MatchStatus Status)>(StringComparer.OrdinalIgnoreCase);
+        var episodeCache = new Dictionary<Guid, List<BaseItem>>();
+        var updated = new List<WatchOrderEntry>();
+        var warnings = new List<string>();
+        var updatedCount = 0;
+
+        for (var entryIndex = 0; entryIndex < definition.Entries.Count; entryIndex++)
+        {
+            var original = definition.Entries[entryIndex];
+            if (original.Type == WatchOrderEntryType.Movie)
+            {
+                updated.Add(original);
+                continue;
+            }
+
+            var step = steps.First(s => s.EntryIndex == entryIndex);
+            var (series, _) = FindSeries(step, allowTitle: true, seriesCache, byId);
+            var episodes = series is null ? new List<BaseItem>() : GetCachedEpisodes(series, episodeCache);
+
+            if (original.Type == WatchOrderEntryType.Episode)
+            {
+                var match = episodes.FirstOrDefault(e => e.ParentIndexNumber == original.Season && e.IndexNumber == original.Episode);
+                if (match is null)
+                {
+                    warnings.Add($"Episode entry {updated.Count + 1} could not be identified in the library; it was kept without new episode IDs.");
+                }
+                else if (SetEpisodeIds(original, match))
+                {
+                    updatedCount++;
+                }
+                else
+                {
+                    warnings.Add($"Episode entry {updated.Count + 1} has no provider IDs in the library; it was kept unchanged.");
+                }
+
+                updated.Add(original);
+                continue;
+            }
+
+            if (original.Type == WatchOrderEntryType.Episodes)
+            {
+                var first = true;
+                for (var number = original.From!.Value; number <= original.To!.Value; number++)
+                {
+                    var item = episodes.FirstOrDefault(e => e.ParentIndexNumber == original.Season && e.IndexNumber == number);
+                    var entry = AsEpisode(original, number, first);
+                    first = false;
+                    if (item is not null && SetEpisodeIds(entry, item))
+                    {
+                        updatedCount++;
+                    }
+                    else
+                    {
+                        warnings.Add(item is null
+                            ? $"Episode {original.Series} S{original.Season:00}E{number:00} could not be identified in the library; it was kept without episode IDs."
+                            : $"Episode {original.Series} S{original.Season:00}E{number:00} has no provider IDs in the library; it was kept without episode IDs.");
+                    }
+
+                    updated.Add(entry);
+                }
+
+                continue;
+            }
+
+            var seasonEpisodes = episodes
+                .Where(e => e.ParentIndexNumber == original.Season && e.IndexNumber is not null)
+                .OrderBy(e => e.IndexNumber)
+                .ToList();
+            if (seasonEpisodes.Count == 0)
+            {
+                warnings.Add($"Season entry {updated.Count + 1} could not be expanded from the library; it was kept unchanged.");
+                updated.Add(original);
+                continue;
+            }
+
+            for (var i = 0; i < seasonEpisodes.Count; i++)
+            {
+                var item = seasonEpisodes[i];
+                var entry = AsEpisode(original, item.IndexNumber!.Value, i == 0);
+                if (SetEpisodeIds(entry, item))
+                {
+                    updatedCount++;
+                }
+                else
+                {
+                    warnings.Add($"Episode {original.Series} S{original.Season:00}E{item.IndexNumber:00} has no provider IDs in the library; it was kept without episode IDs.");
+                }
+
+                updated.Add(entry);
+            }
+        }
+
+        definition.Entries = updated;
+        result.EpisodeIdsAdded = updatedCount;
+        result.Warnings = warnings;
+        return result;
+    }
+
+    private (BaseItem? Item, bool ByProviderId) FindEpisode(
+        WatchOrderStep step,
+        BaseItem? series,
+        IReadOnlyList<BaseItem> byEpisodeId,
+        Dictionary<Guid, List<BaseItem>> cache)
+    {
+        if (step.EpisodeProviderIds.Count > 0)
+        {
+            var candidate = series is null
+                ? byEpisodeId.FirstOrDefault(i => step.EpisodeProviderIds.Any(p => CachedLibraryLookup.HasProviderId(i, p)))
+                : GetCachedEpisodes(series, cache).FirstOrDefault(i => step.EpisodeProviderIds.Any(p => CachedLibraryLookup.HasProviderId(i, p)));
+            if (candidate is not null)
+            {
+                return (candidate, true);
+            }
+        }
+
+        return (series is null ? null : FindEpisodes(series, step.Season!.Value, step.Episode, cache).FirstOrDefault(), false);
+    }
+
+    private List<BaseItem> GetCachedEpisodes(BaseItem series, Dictionary<Guid, List<BaseItem>> cache)
+    {
+        if (!cache.TryGetValue(series.Id, out var episodes))
+        {
+            episodes = _library.FindEpisodes(series).ToList();
+            cache[series.Id] = episodes;
+        }
+
+        return episodes;
+    }
+
+    private static bool SetEpisodeIds(WatchOrderEntry entry, BaseItem episode)
+    {
+        if (episode.ProviderIds is not { Count: > 0 } ids)
+        {
+            return false;
+        }
+
+        entry.EpisodeProviderIds = new Dictionary<string, string>(ids);
+        return true;
+    }
+
+    private static WatchOrderEntry AsEpisode(WatchOrderEntry source, int number, bool first)
+    {
+        var entry = new WatchOrderEntry
+        {
+            Type = WatchOrderEntryType.Episode,
+            Series = source.Series,
+            Year = source.Year,
+            Season = source.Season,
+            Episode = number,
+            ProviderIds = new Dictionary<string, string>(source.ProviderIds),
+            EpisodeProviderIds = new Dictionary<string, string>(),
+            Note = source.Note,
+            Optional = source.Optional,
+            Recommended = source.Recommended,
+            Section = first ? source.Section : null,
+            Extra = source.Extra is null ? null : new Dictionary<string, JsonElement>(source.Extra)
+        };
+        return entry;
+    }
+
+    private IReadOnlyList<BaseItem> FetchByProviderIds(BaseItemKind kind, IEnumerable<WatchOrderStep> steps, bool episodeIds = false)
+    {
+        var pairs = steps.SelectMany(s => episodeIds ? s.EpisodeProviderIds : s.ProviderIds).Distinct().ToList();
         return pairs.Count == 0 ? Array.Empty<BaseItem>() : _library.FindByProviderIds(kind, pairs);
     }
 
@@ -375,8 +552,7 @@ public class WatchOrderResolver
     {
         if (!cache.TryGetValue(series.Id, out var all))
         {
-            all = _library.FindEpisodes(series).ToList();
-            cache[series.Id] = all;
+            all = GetCachedEpisodes(series, cache);
         }
 
         return all

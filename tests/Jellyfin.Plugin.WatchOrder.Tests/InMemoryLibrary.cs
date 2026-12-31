@@ -74,7 +74,7 @@ internal sealed class InMemoryLibrary : ILibraryLookup
         {
             SeriesLookups++;
         }
-        else
+        else if (kind == BaseItemKind.Movie)
         {
             FilmLookups++;
             LastFilmPairs = providerIds.Select(p => $"{p.Key}={p.Value}").ToArray();
@@ -137,6 +137,7 @@ internal sealed class InMemoryLibrary : ILibraryLookup
     {
         BaseItemKind.Movie => _items.OfType<Movie>(),
         BaseItemKind.Series => _items.OfType<Series>(),
+        BaseItemKind.Episode => _items.OfType<Episode>(),
         _ => Enumerable.Empty<BaseItem>()
     };
 }

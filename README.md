@@ -152,6 +152,7 @@ All routes need a signed-in user. Routes marked 🔒 need an administrator.
 | GET 🔒 | `/WatchOrder/Orders/{id}/Resolved` | Match results, including missing items |
 | GET 🔒 | `/WatchOrder/Orders/{id}/Definition` | Raw definition, for export |
 | POST 🔒 | `/WatchOrder/Orders` | Import or replace an order |
+| POST 🔒 | `/WatchOrder/BackfillEpisodeProviderIds` | Explicitly expand a draft's ranges/seasons and add episode IDs; save the returned draft separately |
 | POST 🔒 | `/WatchOrder/Preview` | Match a draft against the library without saving (used by the builder) |
 | DELETE 🔒 | `/WatchOrder/Orders/{id}` | Delete an order |
 | POST 🔒 | `/WatchOrder/Refresh` | Re-match every order now |

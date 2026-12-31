@@ -90,7 +90,7 @@ export default function (view) {
             if (key.startsWith('_') || value === null || value === undefined || value === '' || (key === 'optional' && value !== true) || (key === 'recommended' && (value !== true || entry.optional !== true))) {
                 continue;
             }
-            if (key === 'providerIds' && Object.keys(value).length === 0) {
+            if ((key === 'providerIds' || key === 'episodeProviderIds') && Object.keys(value).length === 0) {
                 continue;
             }
             if (key === 'section') {
@@ -107,7 +107,7 @@ export default function (view) {
 
     // Fields the builder edits. Anything else in an order (from a newer plugin, or another tool) is kept as it is.
     const KNOWN_ORDER_FIELDS = ['schemaversion', 'id', 'name', 'description', 'author', 'version', 'source', 'image', 'entries'];
-    const KNOWN_ENTRY_FIELDS = ['type', 'title', 'year', 'series', 'season', 'episode', 'from', 'to', 'providerids', 'note', 'optional', 'recommended', 'section'];
+    const KNOWN_ENTRY_FIELDS = ['type', 'title', 'year', 'series', 'season', 'episode', 'from', 'to', 'providerids', 'episodeproviderids', 'note', 'optional', 'recommended', 'section'];
     const KNOWN_IMAGE_FIELDS = ['type', 'title', 'year', 'providerids', 'url'];
 
     function otherFields(obj, known) {
@@ -143,6 +143,7 @@ export default function (view) {
                     from: pick(e, 'from'),
                     to: pick(e, 'to'),
                     providerIds: { ...(pick(e, 'providerIds') || {}) },
+                    episodeProviderIds: { ...(pick(e, 'episodeProviderIds') || {}) },
                     note: pick(e, 'note'),
                     optional: pick(e, 'optional') === true,
                     recommended: pick(e, 'optional') === true && pick(e, 'recommended') === true,
@@ -1333,6 +1334,7 @@ export default function (view) {
         statusByUid = new Map();
 
         $('#woBuilderTitle').textContent = def ? draft.name || draft.id : 'New order';
+        $('#woBackfillEpisodes').hidden = !def;
         const saved = def ? ordersCache.find((o) => o.Id === draft.id) : null;
         $('#woBuilderTags').innerHTML = saved ? originTags(saved) : '';
         imageChanged = false;
@@ -1418,7 +1420,10 @@ export default function (view) {
 
         list.innerHTML = draft.entries.map((e, i) => {
             const status = entryStatus(e);
-            const ids = Object.entries(e.providerIds || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
+            const ids = [
+                ...Object.entries(e.providerIds || {}).map(([k, v]) => `${k} ${v}`),
+                ...Object.entries(e.episodeProviderIds || {}).map(([k, v]) => `Episode ${k} ${v}`)
+            ].join(' · ');
             const section = e.section !== undefined && e.section !== null ? `
                 <li class="wo-section-row">
                     <span class="material-icons segment" aria-hidden="true"></span>
@@ -1879,12 +1884,44 @@ export default function (view) {
 
         Dashboard.showLoadingMsg();
         try {
-            await sendJson('POST', 'WatchOrder/Orders', toPayload(draft));
+            const resolved = await sendJson('POST', 'WatchOrder/Orders', toPayload(draft));
             dirty = false;
             draft = null;
             showView(false);
             await loadOrders();
-            Dashboard.alert('Order saved.');
+            Dashboard.alert(resolved.MissingCount
+                ? `Order saved. ${resolved.MissingCount} entr${resolved.MissingCount === 1 ? 'y could' : 'ies could'} not be matched to your library; they were kept in the order.`
+                : 'Order saved.');
+        } catch (response) {
+            $('#woBuilderErrors').textContent = (await errorMessages(response)).join('\n');
+        } finally {
+            Dashboard.hideLoadingMsg();
+        }
+    }
+
+    async function backfillEpisodeIds() {
+        if (!draft || !confirm('Look up episode IDs and expand ranges and seasons in this draft? Nothing will be saved until you choose Save order.')) {
+            return;
+        }
+
+        readHeaderFields();
+        Dashboard.showLoadingMsg();
+        try {
+            const result = await sendJson('POST', 'WatchOrder/BackfillEpisodeProviderIds', toPayload(draft));
+            draft = toDraft(result.Definition);
+            $('#woName').value = draft.name;
+            $('#woId').value = draft.id;
+            $('#woDescription').value = draft.description;
+            $('#woAuthor').value = draft.author;
+            $('#woVersion').value = draft.version;
+            $('#woSource').value = draft.source;
+            $('#woImageUrl').value = draft.image?.url || '';
+            renderEntries();
+            markChanged(true);
+            const warning = result.Warnings?.length
+                ? ` ${result.Warnings.length} entr${result.Warnings.length === 1 ? 'y was' : 'ies were'} kept without episode IDs because metadata could not be resolved.`
+                : '';
+            Dashboard.alert(`Episode IDs added to ${result.EpisodeIdsAdded} entries. Review and save the draft to keep this update.${warning}`);
         } catch (response) {
             $('#woBuilderErrors').textContent = (await errorMessages(response)).join('\n');
         } finally {
@@ -1910,7 +1947,7 @@ export default function (view) {
      * Renders the "which episodes?" picker for a series.
      * @param {HTMLElement} container Where to render.
      * @param {{name: string, year?: number, providerIds: object}} series The series.
-     * @param {{seasons: {number: number, label: string}[], loadEpisodes: (season: number) => Promise<{number: number, label: string}[]>}|null} library
+     * @param {{seasons: {number: number, label: string}[], loadEpisodes: (season: number) => Promise<{number: number, label: string, providerIds?: object}[]>}|null} library
      *        Season and episode lists when the series is in the library; null to type numbers instead.
      */
     function renderSeriesPicker(container, series, library) {
@@ -1924,6 +1961,7 @@ export default function (view) {
                 library.seasons.map((s) => `<option value="${s.number}">${esc(s.label)}</option>`).join('')}</select></div>`
             : numberInput('data-pick="season"', 'Season');
         const episodeField = (attr, label) => (library ? selectInput(attr, label) : numberInput(attr, label));
+        let libraryEpisodes = [];
 
         container.innerHTML = `
             <div class="wo-picker">
@@ -1963,10 +2001,12 @@ export default function (view) {
                 return;
             }
             const episodes = await library.loadEpisodes(Number(field('season').value));
-            const options = episodes.map((ep) => `<option value="${ep.number}">${esc(ep.label)}</option>`).join('');
-            for (const name of ['from', 'to', 'episode']) {
-                field(name).innerHTML = options;
-            }
+            libraryEpisodes = episodes;
+            const rangeOptions = episodes.map((ep) => `<option value="${ep.number}">${esc(ep.label)}</option>`).join('');
+            const episodeOptions = episodes.map((ep, index) => `<option value="${index}">${esc(ep.label)}</option>`).join('');
+            field('from').innerHTML = rangeOptions;
+            field('to').innerHTML = rangeOptions;
+            field('episode').innerHTML = episodeOptions;
             if (episodes.length) {
                 field('to').value = String(episodes[episodes.length - 1].number);
             }
@@ -1977,7 +2017,7 @@ export default function (view) {
         container.querySelector('[data-pick="close"]').addEventListener('click', () => {
             container.innerHTML = '';
         });
-        container.querySelector('[data-pick="add"]').addEventListener('click', () => {
+        container.querySelector('[data-pick="add"]').addEventListener('click', async () => {
             const mode = field('mode').value;
             const season = num(field('season').value);
             const base = { series: series.name, year: series.year, providerIds: keptIds(series.providerIds), season };
@@ -1987,8 +2027,27 @@ export default function (view) {
                 errorsEl.textContent = 'Choose a season.';
                 return;
             }
+            if (library && !libraryEpisodes.length) {
+                await loadEpisodes();
+            }
+            const episodeEntry = (selected) => {
+                const inLibrary = typeof selected === 'number' ? null : selected;
+                const number = inLibrary ? inLibrary.number : selected;
+                return {
+                    type: 'episode',
+                    ...base,
+                    episode: number,
+                    ...(inLibrary && Object.keys(inLibrary.providerIds || {}).length
+                        ? { episodeProviderIds: keptIds(inLibrary.providerIds) }
+                        : {})
+                };
+            };
             if (mode === 'season') {
-                addEntries([{ type: 'season', ...base }]);
+                if (library && !libraryEpisodes.length) {
+                    errorsEl.textContent = 'No numbered episodes were found in this season; the order was not changed.';
+                    return;
+                }
+                addEntries(library ? libraryEpisodes.map((ep) => episodeEntry(ep)) : [{ type: 'season', ...base }]);
             } else if (mode === 'episodes') {
                 const from = num(field('from').value);
                 const to = num(field('to').value);
@@ -2000,14 +2059,24 @@ export default function (view) {
                     errorsEl.textContent = 'The first episode comes after the last one.';
                     return;
                 }
-                addEntries([from === to ? { type: 'episode', ...base, episode: from } : { type: 'episodes', ...base, from, to }]);
+                if (library) {
+                    const selected = [];
+                    for (let number = from; number <= to; number++) {
+                        const matches = libraryEpisodes.filter((ep) => ep.number === number);
+                        selected.push(...(matches.length ? matches.map(episodeEntry) : [episodeEntry(number)]));
+                    }
+                    addEntries(selected);
+                } else {
+                    addEntries([from === to ? { type: 'episode', ...base, episode: from } : { type: 'episodes', ...base, from, to }]);
+                }
             } else {
-                const episode = num(field('episode').value);
+                const selectedEpisode = library ? libraryEpisodes[num(field('episode').value)] : undefined;
+                const episode = library ? selectedEpisode?.number : num(field('episode').value);
                 if (episode === undefined) {
                     errorsEl.textContent = 'Choose an episode.';
                     return;
                 }
-                addEntries([{ type: 'episode', ...base, episode }]);
+                addEntries([episodeEntry(library ? selectedEpisode : episode)]);
             }
         });
 
@@ -2099,10 +2168,10 @@ export default function (view) {
             seasons,
             loadEpisodes: async (number) => {
                 const season = seasons.find((s) => s.number === number);
-                const episodes = (await getJson(`Shows/${item.Id}/Episodes`, { seasonId: season.id })).Items || [];
+                const episodes = (await getJson(`Shows/${item.Id}/Episodes`, { seasonId: season.id, Fields: 'ProviderIds' })).Items || [];
                 return episodes
                     .filter((ep) => ep.IndexNumber !== null && ep.IndexNumber !== undefined)
-                    .map((ep) => ({ number: ep.IndexNumber, label: `E${pad(ep.IndexNumber)} · ${ep.Name || ''}` }));
+                    .map((ep) => ({ number: ep.IndexNumber, label: `E${pad(ep.IndexNumber)} · ${ep.Name || ''}`, providerIds: ep.ProviderIds || {} }));
             }
         });
     }
@@ -2317,6 +2386,7 @@ export default function (view) {
         downloadJson(toPayload(draft), `${draft.id || slugify(draft.name) || 'watch-order'}.json`);
     });
     $('#woSave').addEventListener('click', saveOrder);
+    $('#woBackfillEpisodes').addEventListener('click', backfillEpisodeIds);
     $('#woName').addEventListener('input', onNameInput);
     $('#woId').addEventListener('input', () => {
         idTouched = true;

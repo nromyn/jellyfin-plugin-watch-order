@@ -68,10 +68,10 @@ The image is shown until someone starts the order; after that their tile shows w
 
 Each entry is matched to your library in this order:
 
-1. **Provider ids.** `providerIds` belong to the film, or to the *series* for episode entries. Keys are case-insensitive: `Tmdb`, `Imdb`, `Tvdb` (plus any other provider Jellyfin knows). This is the reliable option, so use it in orders you share. Collection ids such as `TmdbCollection` are ignored, because every film in a collection shares one and it would match the wrong film.
+1. **Provider ids.** `providerIds` belong to the film, or to the *series* for episode entries. Keys are case-insensitive: `Tmdb`, `Imdb`, `Tvdb` (plus any other provider Jellyfin knows). For a single episode, optional `episodeProviderIds` belong to that episode and take precedence over its season/episode numbers. Use them to disambiguate DVD vs. air order, combined/split pilots and other numbering differences. Older files without them continue to match by the series and episode numbers. Collection ids such as `TmdbCollection` are ignored, because multiple items share one.
 2. **Title and year.** Used if no id matches and *Fall back to title and year* is on. The year may be off by one, because sources disagree on release years. These matches show as "matched by title" in the admin view so you can check them.
 
-Episode numbers follow your library's numbering, which comes from your metadata provider. If you use an alternative episode order (DVD, absolute), write the order using that numbering.
+Episode numbers follow your library's numbering when no matching `episodeProviderIds` are supplied. If you use an alternative episode order (DVD, absolute), include episode provider IDs for reliable matching. Selecting episodes from the library in the builder stores them as individual entries with the available episode IDs; ranges and seasons in older files remain supported. Use **Backfill episode IDs** in the order editor to explicitly expand those entries and add IDs to the draft; the update is not kept until you save it. Unresolved entries are kept and reported as warnings.
 
 ## Example
 
@@ -83,7 +83,7 @@ Episode numbers follow your library's numbering, which comes from your metadata 
     { "type": "movie", "title": "Some Film", "year": 2008, "providerIds": { "Tmdb": "12345" } },
     { "type": "season", "series": "Some Show", "season": 1 },
     { "type": "episodes", "series": "Some Show", "season": 2, "from": 1, "to": 4 },
-    { "type": "episode", "series": "Crossover Show", "season": 3, "episode": 8, "note": "Crossover part 2", "optional": true }
+    { "type": "episode", "series": "Crossover Show", "providerIds": { "Tvdb": "12345" }, "season": 3, "episode": 8, "episodeProviderIds": { "Imdb": "tt1234567", "Tvdb": "987654" }, "note": "Crossover part 2", "optional": true }
   ]
 }
 ```
