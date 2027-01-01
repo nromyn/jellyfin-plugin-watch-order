@@ -403,7 +403,7 @@ public class WatchOrderResolver
 
             if (original.Type == WatchOrderEntryType.Episode)
             {
-                var match = episodes.FirstOrDefault(e => e.ParentIndexNumber == original.Season && e.IndexNumber == original.Episode);
+                var match = FindEpisode(step, series, byId[BaseItemKind.Episode], episodeCache).Item;
                 if (match is null)
                 {
                     warnings.Add($"Episode entry {updated.Count + 1} could not be identified in the library; it was kept without new episode IDs.");

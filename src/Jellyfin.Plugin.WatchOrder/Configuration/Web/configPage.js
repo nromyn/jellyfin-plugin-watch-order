@@ -73,6 +73,13 @@ export default function (view) {
         return out;
     }
 
+    function remoteEpisodeIds(value) {
+        if (!value) {
+            return {};
+        }
+        return keptIds(pick(value, 'episodeProviderIds') || pick(value, 'providerIds') || value);
+    }
+
     function slugify(text) {
         return (text || '')
             .toLowerCase()
@@ -1966,6 +1973,7 @@ export default function (view) {
         container.innerHTML = `
             <div class="wo-picker">
                 <h4>Add from ${esc(series.name)}${series.year ? ` (${series.year})` : ''}</h4>
+                ${!library ? '<p class="wo-hint">This series is outside the library; episode provider IDs may not be available. Use Backfill episode IDs after it is in the library.</p>' : ''}
                 <div class="wo-row wo-row-end">
                     ${seasonField}
                     <div class="selectContainer" data-pick="mode">
@@ -2221,15 +2229,121 @@ export default function (view) {
         results.dataset.type = type;
     }
 
-    function onProviderResultClick(e) {
+    async function onProviderResultClick(e) {
         const button = e.target.closest('[data-provider]');
         if (!button) {
             return;
         }
         const r = providerResults[Number(button.dataset.provider)];
         if ($('#woProviderResults').dataset.type === 'Series') {
-            // Episode lists aren't available for series outside the library, so numbers are typed in.
-            renderSeriesPicker($('#woProviderPicker'), { name: r.Name, year: r.ProductionYear, providerIds: r.ProviderIds }, null);
+            const remoteEpisodes = pick(r, 'episodes');
+            if (Array.isArray(remoteEpisodes) && remoteEpisodes.length) {
+                const additions = [];
+                let missingMetadata = 0;
+                for (const remote of remoteEpisodes) {
+                    const season = num(pick(remote, 'parentIndexNumber') ?? pick(remote, 'season'));
+                    const episode = num(pick(remote, 'indexNumber') ?? pick(remote, 'episode'));
+                    if (season === undefined || episode === undefined) {
+                        missingMetadata++;
+                        continue;
+                    }
+                    const entry = {
+                        type: 'episode',
+                        series: r.Name,
+                        year: r.ProductionYear,
+                        providerIds: keptIds(r.ProviderIds),
+                        season,
+                        episode
+                    };
+                    const episodeProviderIds = remoteEpisodeIds(remote);
+                    if (Object.keys(episodeProviderIds).length) {
+                        entry.episodeProviderIds = episodeProviderIds;
+                    } else {
+                        missingMetadata++;
+                    }
+                    additions.push(entry);
+                }
+                if (additions.length) {
+                    addEntries(additions);
+                    if (missingMetadata) {
+                        setStatus(`Added ${additions.length} provider-matched episodes; ${missingMetadata} item${missingMetadata === 1 ? ' has' : 's have'} no usable episode provider IDs.`);
+                    }
+                    return;
+                }
+            }
+
+            const singleSeason = num(pick(r, 'parentIndexNumber') ?? pick(r, 'season'));
+            const singleEpisode = num(pick(r, 'indexNumber') ?? pick(r, 'episode'));
+            if (singleSeason !== undefined && singleEpisode !== undefined) {
+                const entry = {
+                    type: 'episode',
+                    series: r.Name,
+                    year: r.ProductionYear,
+                    providerIds: keptIds(r.ProviderIds),
+                    season: singleSeason,
+                    episode: singleEpisode
+                };
+                const episodeProviderIds = remoteEpisodeIds(r);
+                if (Object.keys(episodeProviderIds).length) {
+                    entry.episodeProviderIds = episodeProviderIds;
+                }
+                addEntries([entry]);
+                if (!Object.keys(episodeProviderIds).length) {
+                    setStatus(`Added the provider-matched episode, but no episode provider IDs were available; season and episode numbers were kept.`);
+                }
+                return;
+            }
+
+            // Remote series search does not provide episode lists. When the result already exists in the library,
+            // use that library's seasons and episode provider IDs instead of leaving everything number-only.
+            let library = null;
+            try {
+                const searched = await getJson('Items', {
+                    searchTerm: r.Name,
+                    IncludeItemTypes: 'Series',
+                    Recursive: true,
+                    Fields: 'ProviderIds,ProductionYear',
+                    EnableTotalRecordCount: false,
+                    Limit: 25
+                });
+                const remoteIds = keptIds(r.ProviderIds);
+                const item = (searched.Items || []).find((candidate) =>
+                    Object.entries(remoteIds).some(([key, value]) => keptIds(candidate.ProviderIds)[key] === value)
+                    || (String(candidate.Name || '').trim().toLowerCase() === String(r.Name || '').trim().toLowerCase()
+                        && (!r.ProductionYear || candidate.ProductionYear === r.ProductionYear)));
+                if (item) {
+                    const seasons = ((await getJson(`Shows/${item.Id}/Seasons`)).Items || [])
+                        .filter((season) => season.IndexNumber !== null && season.IndexNumber !== undefined)
+                        .map((season) => ({ number: season.IndexNumber, label: season.Name || `Season ${season.IndexNumber}`, id: season.Id }));
+                    if (seasons.length) {
+                        library = {
+                            seasons,
+                            loadEpisodes: async (number) => {
+                                const season = seasons.find((candidate) => candidate.number === number);
+                                const episodes = (await getJson(`Shows/${item.Id}/Episodes`, {
+                                    seasonId: season.id,
+                                    Fields: 'ProviderIds'
+                                })).Items || [];
+                                return episodes
+                                    .filter((episode) => episode.IndexNumber !== null && episode.IndexNumber !== undefined)
+                                    .map((episode) => ({
+                                        number: episode.IndexNumber,
+                                        label: `E${pad(episode.IndexNumber)} · ${episode.Name || ''}`,
+                                        providerIds: episode.ProviderIds || {}
+                                    }));
+                            }
+                        };
+                    }
+                }
+            } catch {
+                library = null;
+            }
+
+            renderSeriesPicker(
+                $('#woProviderPicker'),
+                { name: r.Name, year: r.ProductionYear, providerIds: r.ProviderIds },
+                library
+            );
         } else {
             addEntries([{ type: 'movie', title: r.Name, year: r.ProductionYear, providerIds: keptIds(r.ProviderIds) }]);
         }
@@ -2259,15 +2373,125 @@ export default function (view) {
             Fields: 'ProviderIds,ProductionYear'
         });
         const items = response.Items || [];
-        const films = items.filter((i) => i.Type === 'Movie');
-        const skipped = items.length - films.length;
+        const additions = [];
+        const episodeKeys = new Set();
+        let skipped = 0;
+        let missingEpisodeMetadata = 0;
 
-        if (films.length) {
-            addEntries(films.map((f) => ({ type: 'movie', title: f.Name, year: f.ProductionYear, providerIds: keptIds(f.ProviderIds) })));
+        const seriesInfo = async (item) => {
+            if (item.SeriesId) {
+                try {
+                    return await getJson(`Items/${item.SeriesId}`, { Fields: 'ProviderIds,ProductionYear' });
+                } catch {
+                    return null;
+                }
+            }
+            return item.Type === 'Series' ? item : null;
+        };
+
+        const addEpisode = (episode, series) => {
+            const season = episode.ParentIndexNumber;
+            const number = episode.IndexNumber;
+            if (season === null || season === undefined || number === null || number === undefined) {
+                missingEpisodeMetadata++;
+                return;
+            }
+            const key = `${series?.Id || episode.SeriesId || ''}|${season}|${number}`;
+            if (episodeKeys.has(key)) {
+                return;
+            }
+            episodeKeys.add(key);
+            const entry = {
+                type: 'episode',
+                series: series?.Name || episode.SeriesName,
+                year: series?.ProductionYear,
+                providerIds: keptIds(series?.ProviderIds || {}),
+                season,
+                episode: number
+            };
+            const episodeProviderIds = keptIds(episode.ProviderIds);
+            if (Object.keys(episodeProviderIds).length) {
+                entry.episodeProviderIds = episodeProviderIds;
+            } else {
+                missingEpisodeMetadata++;
+            }
+            additions.push(entry);
+        };
+
+        for (const item of items) {
+            if (item.Type === 'Movie') {
+                additions.push({ type: 'movie', title: item.Name, year: item.ProductionYear, providerIds: keptIds(item.ProviderIds) });
+                continue;
+            }
+
+            if (item.Type === 'Episode') {
+                const series = await seriesInfo(item);
+                addEpisode(item, series);
+                continue;
+            }
+
+            if (item.Type === 'Season') {
+                const series = await seriesInfo(item);
+                if (!series?.Id || item.IndexNumber === null || item.IndexNumber === undefined) {
+                    skipped++;
+                    continue;
+                }
+                try {
+                    const episodes = (await getJson(`Shows/${series.Id}/Episodes`, {
+                        seasonId: item.Id,
+                        Fields: 'ProviderIds'
+                    })).Items || [];
+                    for (const episode of episodes) {
+                        addEpisode(episode, series);
+                    }
+                    if (!episodes.length) {
+                        skipped++;
+                    }
+                } catch {
+                    skipped++;
+                }
+                continue;
+            }
+
+            if (item.Type === 'Series') {
+                try {
+                    const seasons = ((await getJson(`Shows/${item.Id}/Seasons`)).Items || [])
+                        .filter((season) => season.IndexNumber !== null && season.IndexNumber !== undefined);
+                    for (const season of seasons) {
+                        const episodes = (await getJson(`Shows/${item.Id}/Episodes`, {
+                            seasonId: season.Id,
+                            Fields: 'ProviderIds'
+                        })).Items || [];
+                        for (const episode of episodes) {
+                            addEpisode(episode, item);
+                        }
+                    }
+                    if (!seasons.length) {
+                        skipped++;
+                    }
+                } catch {
+                    skipped++;
+                }
+                continue;
+            }
+
+            skipped++;
         }
-        $('#woCollectionInfo').textContent = films.length === 0
-            ? 'That collection has no films in it.'
-            : skipped ? `Skipped ${skipped} show${skipped === 1 ? '' : 's'}; add those from Your library to choose seasons.` : '';
+
+        if (additions.length) {
+            addEntries(additions);
+        }
+
+        const notes = [];
+        if (additions.length === 0) {
+            notes.push('That collection has no supported films or episodes in it.');
+        } else if (skipped) {
+            notes.push(`Skipped ${skipped} unsupported or empty item${skipped === 1 ? '' : 's'}.`);
+        }
+        if (missingEpisodeMetadata) {
+            notes.push(`${missingEpisodeMetadata} episode${missingEpisodeMetadata === 1 ? ' has' : 's have'} no episode provider IDs; season and episode numbers were kept.`);
+        }
+        $('#woCollectionInfo').textContent = notes.join(' ');
     }
 
     // ----------------------------------------------------------------- manual
@@ -2277,6 +2501,9 @@ export default function (view) {
         view.querySelectorAll('#woManualForm [data-for]').forEach((el) => {
             el.hidden = !el.dataset.for.split(' ').includes(type);
         });
+        view.querySelectorAll('#woManualForm [data-manual-fields]').forEach((el) => {
+            el.hidden = !el.dataset.manualFields.split(' ').includes(type);
+        });
         $('#woManualTitle').setAttribute('label', type === 'movie' ? 'Film title' : 'Series name');
         const label = $('#woManualTitle').closest('.inputContainer')?.querySelector('label');
         if (label) {
@@ -2284,7 +2511,45 @@ export default function (view) {
         }
     }
 
-    function addManual(e) {
+    async function findManualLibrarySeries(title, year, providerIds) {
+        try {
+            const searched = await getJson('Items', {
+                searchTerm: title || Object.values(providerIds)[0],
+                IncludeItemTypes: 'Series',
+                Recursive: true,
+                Fields: 'ProviderIds,ProductionYear',
+                EnableTotalRecordCount: false,
+                Limit: 25
+            });
+            const remoteIds = keptIds(providerIds);
+            return (searched.Items || []).find((candidate) =>
+                Object.entries(remoteIds).some(([key, value]) => keptIds(candidate.ProviderIds)[key] === value)
+                || (title && String(candidate.Name || '').trim().toLowerCase() === title.toLowerCase()
+                    && (!year || candidate.ProductionYear === year)));
+        } catch {
+            return null;
+        }
+    }
+
+    async function loadManualLibraryEpisodes(series, seasonNumber) {
+        try {
+            const seasons = ((await getJson(`Shows/${series.Id}/Seasons`)).Items || [])
+                .filter((season) => season.IndexNumber !== null && season.IndexNumber !== undefined);
+            const season = seasons.find((candidate) => candidate.IndexNumber === seasonNumber);
+            if (!season) {
+                return { found: false, episodes: [] };
+            }
+            const episodes = (await getJson(`Shows/${series.Id}/Episodes`, {
+                seasonId: season.Id,
+                Fields: 'ProviderIds'
+            })).Items || [];
+            return { found: true, episodes };
+        } catch {
+            return { found: false, episodes: [], failed: true };
+        }
+    }
+
+    async function addManual(e) {
         e.preventDefault();
         const type = $('#woManualType').value;
         const title = $('#woManualTitle').value.trim();
@@ -2318,14 +2583,126 @@ export default function (view) {
             if (entry.episode === undefined) {
                 errors.push('Enter an episode number.');
             }
+            const episodeProviderIds = keptIds({
+                Tmdb: $('#woManualEpisodeTmdb').value.trim(),
+                Imdb: $('#woManualEpisodeImdb').value.trim(),
+                Tvdb: $('#woManualEpisodeTvdb').value.trim()
+            });
+            if (Object.keys(episodeProviderIds).length) {
+                entry.episodeProviderIds = episodeProviderIds;
+            }
         }
 
         $('#woManualErrors').textContent = errors.join('\n');
         if (errors.length) {
             return;
         }
-        addEntries([entry]);
-        for (const id of ['#woManualEpisode', '#woManualFrom', '#woManualTo']) {
+
+        let additions = [entry];
+        let lookupWarning = '';
+        let missingEpisodeMetadata = 0;
+        let missingRangeEpisodes = 0;
+        if (type === 'episode' || type === 'episodes' || type === 'season') {
+            const series = await findManualLibrarySeries(title, entry.year, providerIds);
+            if (series) {
+                const library = await loadManualLibraryEpisodes(series, entry.season);
+                if (library.failed) {
+                    lookupWarning = 'The library lookup failed; the valid manual entry was kept. Use Backfill episode IDs later to retry metadata.';
+                } else if (!library.found) {
+                    lookupWarning = `Season ${entry.season} was not found in the library; the valid entry was kept.`;
+                } else if (type === 'season') {
+                    const episodes = library.episodes
+                        .filter((episode) => episode.IndexNumber !== null && episode.IndexNumber !== undefined)
+                        .sort((a, b) => a.IndexNumber - b.IndexNumber);
+                    if (episodes.length) {
+                        additions = episodes.map((episode) => {
+                            const episodeEntry = {
+                                type: 'episode',
+                                series: series.Name || title,
+                                year: series.ProductionYear || entry.year,
+                                providerIds: keptIds(series.ProviderIds || providerIds),
+                                season: entry.season,
+                                episode: episode.IndexNumber
+                            };
+                            const episodeProviderIds = keptIds(episode.ProviderIds);
+                            if (Object.keys(episodeProviderIds).length) {
+                                episodeEntry.episodeProviderIds = episodeProviderIds;
+                            } else {
+                                missingEpisodeMetadata++;
+                            }
+                            return episodeEntry;
+                        });
+                    } else {
+                        lookupWarning = `No numbered episodes were found for season ${entry.season}; the season entry was kept.`;
+                    }
+                } else if (type === 'episodes') {
+                    additions = [];
+                    for (let number = entry.from; number <= entry.to; number++) {
+                        const matches = library.episodes.filter((episode) => episode.IndexNumber === number);
+                        if (matches.length) {
+                            additions.push(...matches.map((episode) => {
+                                const episodeEntry = {
+                                    type: 'episode',
+                                    series: series.Name || title,
+                                    year: series.ProductionYear || entry.year,
+                                    providerIds: keptIds(series.ProviderIds || providerIds),
+                                    season: entry.season,
+                                    episode: number
+                                };
+                                const episodeProviderIds = keptIds(episode.ProviderIds);
+                                if (Object.keys(episodeProviderIds).length) {
+                                    episodeEntry.episodeProviderIds = episodeProviderIds;
+                                } else {
+                                    missingEpisodeMetadata++;
+                                }
+                                return episodeEntry;
+                            }));
+                        } else {
+                            missingRangeEpisodes++;
+                            additions.push({
+                                type: 'episode',
+                                series: series.Name || title,
+                                year: series.ProductionYear || entry.year,
+                                providerIds: keptIds(series.ProviderIds || providerIds),
+                                season: entry.season,
+                                episode: number
+                            });
+                        }
+                    }
+                } else if (type === 'episode') {
+                    const episode = library.episodes.find((candidate) => candidate.IndexNumber === entry.episode);
+                    if (episode) {
+                        entry.series = series.Name || title;
+                        entry.year = series.ProductionYear || entry.year;
+                        entry.providerIds = keptIds(series.ProviderIds || providerIds);
+                        const episodeProviderIds = keptIds(episode.ProviderIds);
+                        if (Object.keys(episodeProviderIds).length) {
+                            entry.episodeProviderIds = episodeProviderIds;
+                        } else {
+                            missingEpisodeMetadata++;
+                        }
+                    }
+                }
+            } else {
+                lookupWarning = 'The series was not found in the library; the valid manual entry was kept and missing episode metadata was not added.';
+            }
+        }
+
+        addEntries(additions);
+        const warnings = [];
+        if (lookupWarning) {
+            warnings.push(lookupWarning);
+        }
+        if (missingRangeEpisodes) {
+            warnings.push(`${missingRangeEpisodes} episode${missingRangeEpisodes === 1 ? ' was' : 's were'} missing from the library and kept as numbered placeholders.`);
+        }
+        if (missingEpisodeMetadata) {
+            warnings.push(`${missingEpisodeMetadata} episode${missingEpisodeMetadata === 1 ? ' has' : 's have'} no provider IDs; season and episode numbers were kept.`);
+        }
+        if (warnings.length) {
+            $('#woManualErrors').textContent = warnings.join('\n');
+        }
+        for (const id of ['#woManualEpisode', '#woManualEpisodeTmdb', '#woManualEpisodeImdb', '#woManualEpisodeTvdb', '#woManualFrom', '#woManualTo']) {
             $(id).value = '';
         }
     }

@@ -91,6 +91,29 @@ public class WatchOrderParserTests
         Assert.Equal("Some Show S02E05", steps[4].Label);
     }
 
+    [Fact]
+    public void ProviderMetadataEpisodePayload_PreservesDiscreteEpisodeAndEpisodeIds()
+    {
+        const string json = """
+            {
+              "id": "provider-episodes",
+              "name": "Provider Episodes",
+              "entries": [
+                { "type": "episode", "series": "Provider Show", "providerIds": { "Tvdb": "100" },
+                  "season": 2, "episode": 4, "episodeProviderIds": { "Imdb": "tt900004", "Tvdb": "900004" } }
+              ]
+            }
+            """;
+
+        Assert.True(WatchOrderParser.TryParse(json, out var definition, out var errors), string.Join("; ", errors));
+        var step = Assert.Single(WatchOrderParser.Expand(definition!));
+
+        Assert.Equal(2, step.Season);
+        Assert.Equal(4, step.Episode);
+        Assert.Equal("tt900004", step.EpisodeProviderIds["Imdb"]);
+        Assert.Equal("900004", step.EpisodeProviderIds["Tvdb"]);
+    }
+
     [Theory]
     [InlineData("""{ "id": "Bad Id", "name": "x", "entries": [ { "type": "movie", "title": "x" } ] }""", "id must be")]
     [InlineData("""{ "id": "ok", "name": "", "entries": [ { "type": "movie", "title": "x" } ] }""", "name is required")]

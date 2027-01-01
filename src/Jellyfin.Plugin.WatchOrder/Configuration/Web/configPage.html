@@ -765,7 +765,7 @@
 
                             <!-- Collection -->
                             <div data-panel="collection" role="tabpanel" hidden>
-                                <p class="wo-hint">Adds the films in one of your collections, in release order. You can then drag episodes in between them.</p>
+                                <p class="wo-hint">Adds the films and available episodes in one of your collections, in library order. Episode IDs are captured when available; you can then drag entries around.</p>
                                 <div class="wo-row wo-row-end">
                                     <div class="selectContainer">
                                         <select is="emby-select" id="woCollection" label="Collection"></select>
@@ -821,7 +821,18 @@
                                             <input is="emby-input" type="text" id="woManualTvdb" label="TVDb ID (optional)" />
                                         </div>
                                     </div>
-                                    <p class="wo-hint">For episodes, the IDs and year are the <em>series'</em>, not the episode's.</p>
+                                    <div class="wo-row" data-manual-fields="episode">
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeTmdb" label="Episode TMDb ID (optional)" />
+                                        </div>
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeImdb" label="Episode IMDb ID (optional)" placeholder="tt..." />
+                                        </div>
+                                        <div class="inputContainer">
+                                            <input is="emby-input" type="text" id="woManualEpisodeTvdb" label="Episode TVDb ID (optional)" />
+                                        </div>
+                                    </div>
+                                    <p class="wo-hint">The first ID row belongs to the series. Episode IDs are optional and improve matching across alternate season/episode numbering.</p>
                                     <div id="woManualErrors" class="wo-errors" role="alert"></div>
                                     <button is="emby-button" type="submit" class="raised button-submit"><span>Add entry</span></button>
                                 </form>

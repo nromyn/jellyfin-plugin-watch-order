@@ -184,6 +184,22 @@ public sealed class ResolverTests
     }
 
     [Fact]
+    public void Episode_WithWrongEpisodeProviderId_FallsBackToSeasonAndEpisode()
+    {
+        var show = _library.Show("Fallback Show", 2024, ("Tvdb", "series-id"));
+        var episodes = _library.Episodes(show, 2, new[] { 3 });
+        episodes[0].SetProviderId("Imdb", "tt-correct");
+
+        var step = Assert.Single(Resolve("""
+            { "type": "episode", "series": "Fallback Show", "providerIds": { "Tvdb": "series-id" },
+              "season": 2, "episode": 3, "episodeProviderIds": { "Imdb": "tt-wrong" } }
+            """).Steps);
+
+        Assert.Equal(episodes[0].Id, step.ItemId);
+        Assert.Equal(MatchStatus.Matched, step.Status);
+    }
+
+    [Fact]
     public void Backfill_ExpandsRangesAndSeasons_AndKeepsUnresolvedEntriesAndOrder()
     {
         var show = _library.Show("Custom Order Show", 2024, ("Tvdb", "series-id"));
@@ -218,6 +234,30 @@ public sealed class ResolverTests
         Assert.Equal("tt0000100", definition.Entries[0].EpisodeProviderIds!["Imdb"]);
         Assert.Empty(definition.Entries[1].EpisodeProviderIds);
         Assert.Equal(film.Id, Assert.Single(Resolve("""{ "type": "movie", "title": "Interleaved Film" }""").Steps).ItemId);
+    }
+
+    [Fact]
+    public void Backfill_SingleEpisodeUsesEpisodeProviderIdBeforeLibraryNumber()
+    {
+        var show = _library.Show("Alternate Order", 2024, ("Tvdb", "alternate-id"));
+        var episodes = _library.Episodes(show, 1, new[] { 1, 2 });
+        episodes[1].SetProviderId("Tvdb", "episode-22");
+        Assert.True(WatchOrderParser.TryParse("""
+            {
+              "id": "alternate",
+              "name": "Alternate",
+              "entries": [
+                { "type": "episode", "series": "Alternate Order", "providerIds": { "Tvdb": "alternate-id" },
+                  "season": 1, "episode": 1, "episodeProviderIds": { "Tvdb": "episode-22" } }
+              ]
+            }
+            """, out var definition, out var errors), string.Join("; ", errors));
+
+        var result = new WatchOrderResolver(_library).BackfillEpisodeProviderIds(definition!);
+
+        Assert.Equal(1, result.EpisodeIdsAdded);
+        Assert.Empty(result.Warnings);
+        Assert.Equal("episode-22", definition!.Entries[0].EpisodeProviderIds["Tvdb"]);
     }
 
     [Fact]
